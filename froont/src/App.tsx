@@ -19,6 +19,7 @@ import {
   Settings,
   ShoppingBag,
   Sparkles,
+  ShieldCheck,
   Ticket,
   Train,
   Utensils,
@@ -27,12 +28,12 @@ import {
   UserRound,
 } from 'lucide-react'
 import { FlightsView, HotelsView, TripWorkspace, type BookingState, defaultBooking } from './TripPlanner'
-import { AuthPage, ProfilePage, SettingsPage, TripsPage, TripDetailsIntro } from './AccountPages'
-import { ApiError, frontendApi, type TripRecord, type User } from './services/frontendApi'
+import { AdminPage, AuthPage, ProfilePage, SettingsPage, TripsPage, TripDetailsIntro } from './AccountPages'
+import { ApiError, frontendApi, type TripRecord, type UpdateTripPayload, type User } from './services/frontendApi'
 import romeHotels from './assets/rome-hotels.png'
 import amalfiCoast from './assets/amalfi-coast.png'
 
-type NavKey = 'overview' | 'trips' | 'flights' | 'hotels' | 'places' | 'budget' | 'profile' | 'settings'
+type NavKey = 'overview' | 'trips' | 'flights' | 'hotels' | 'places' | 'budget' | 'profile' | 'settings' | 'admin'
 
 const navItems: { key: NavKey; label: string; icon: typeof Home }[] = [
   { key: 'overview', label: 'Обзор', icon: Home },
@@ -164,6 +165,10 @@ function App() {
       navigate('/', { replace: true })
       return
     }
+    if (path === '/admin' && user.role !== 'ADMIN') {
+      navigate('/', { replace: true })
+      return
+    }
     if (path === '/' || path === '/overview') setActiveNav('overview')
     else if (path === '/profile') setActiveNav('profile')
     else if (path === '/settings') setActiveNav('settings')
@@ -172,6 +177,7 @@ function App() {
     else if (path === '/hotels') setActiveNav('hotels')
     else if (path === '/places') setActiveNav('places')
     else if (path === '/budget') setActiveNav('budget')
+    else if (path === '/admin' && user.role === 'ADMIN') setActiveNav('admin')
     else setActiveNav('trips')
 
     const tripId = path.match(/^\/trips\/([^/]+)$/)?.[1]
@@ -188,7 +194,7 @@ function App() {
   }, [location.pathname, navigate, selectedTrip?.id, user])
 
   const routeForNav: Record<NavKey, string> = {
-    overview: '/', trips: '/trips', flights: '/flights', hotels: '/hotels', places: '/places', budget: '/budget', profile: '/profile', settings: '/settings',
+    overview: '/', trips: '/trips', flights: '/flights', hotels: '/hotels', places: '/places', budget: '/budget', profile: '/profile', settings: '/settings', admin: '/admin',
   }
 
   const navigateTo = (key: NavKey) => {
@@ -221,6 +227,16 @@ function App() {
     navigate(`/trips/${trip.id}`)
   }
 
+  const updateTrip = async (payload: UpdateTripPayload): Promise<TripRecord> => {
+    if (!selectedTrip) throw new Error('Сначала откройте поездку.')
+    const updatedTrip = await frontendApi.updateTrip(selectedTrip.id, payload)
+    setSelectedTrip(updatedTrip)
+    setBooking((current) => ({ ...current, tripName: updatedTrip.name, destination: updatedTrip.destination, startDate: updatedTrip.startDate, endDate: updatedTrip.endDate, budget: updatedTrip.budget }))
+    setTripsRefreshKey((value) => value + 1)
+    notify('Изменения поездки сохранены.')
+    return updatedTrip
+  }
+
   const logout = () => {
     frontendApi.logout()
     setUser(null)
@@ -240,7 +256,7 @@ function App() {
 
         <nav className="main-nav" aria-label="Главная навигация">
           <p className="eyebrow">Меню</p>
-          {navItems.map((item) => (
+          {[...navItems, ...(user.role === 'ADMIN' ? [{ key: 'admin' as const, label: 'Админ', icon: ShieldCheck }] : [])].map((item) => (
             <button
               key={item.key}
               className={activeNav === item.key ? 'active' : ''}
@@ -271,7 +287,9 @@ function App() {
 
       <main>
         <div className={`content ${activeNav !== 'overview' ? 'feature-content' : 'overview-content'}`}>
-          {activeNav === 'overview' ? <section className="routea-overview">
+          {activeNav === 'admin' && user.role === 'ADMIN' ? (
+            <AdminPage currentUserId={user.id} />
+          ) : activeNav === 'overview' ? <section className="routea-overview">
             <div className="overview-intro">
               <h1>Все детали поездки -<br />в одном маршруте</h1>
               <p className="overview-lead">Routea собирает планы, билеты, отели и расходы в одном месте — чтобы вы меньше переключались между сервисами и больше думали о самом путешествии.</p>
@@ -292,7 +310,7 @@ function App() {
             <ProfilePage user={user} onLogout={logout} />
           ) : activeNav === 'trips' ? (
             location.pathname.match(/^\/trips\/[^/]+$/) && selectedTrip ? (
-              detailPlanning ? <TripWorkspace booking={booking} setBooking={setBooking} tripId={selectedTrip?.id} initialSection="trips" onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} /> : <TripDetailsIntro trip={selectedTrip} booking={booking} onBack={() => navigateTo('trips')} onContinue={() => setDetailPlanning(true)} />
+              detailPlanning ? <TripWorkspace booking={booking} setBooking={setBooking} tripId={selectedTrip?.id} initialSection="trips" onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} /> : <TripDetailsIntro trip={selectedTrip} booking={booking} onBack={() => navigateTo('trips')} onContinue={() => setDetailPlanning(true)} onUpdate={updateTrip} />
             ) : <TripsPage refreshKey={tripsRefreshKey} onCreate={() => { setTripError(''); setModalOpen(true) }} onOpen={openTrip} />
           ) : activeNav === 'flights' ? (
             <FlightsView booking={booking} setBooking={setBooking} onContinue={() => navigateTo('hotels')} notify={notify} />

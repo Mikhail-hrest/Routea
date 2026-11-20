@@ -36,6 +36,27 @@ class User(Base):
         , nullable=False
         , server_default=text("false")
     )
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean
+        , nullable=False
+        , server_default=text("false")
+    )
+    email_verification_code_hash: Mapped[str | None] = mapped_column(
+        String(64)
+        , nullable=True
+    )
+    email_verification_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+        , nullable=True
+    )
+    email_verification_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+        , nullable=True
+    )
+    email_verification_attempts: Mapped[int] = mapped_column(
+        nullable=False
+        , server_default=text("0")
+    )
     created_at: Mapped[datetime] = mapped_column(
         nullable=False
         , server_default=text("CURRENT_TIMESTAMP")

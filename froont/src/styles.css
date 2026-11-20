@@ -731,18 +731,58 @@ body, body * { font-family: 'Inter', system-ui, sans-serif !important; }
 }
 
 .nav-create-button { flex: 0 0 auto; height: 36px; margin-left: auto; padding: 0 11px; border-radius: 5px; box-shadow: none; font-size: 10px; white-space: nowrap; }
+.route-day-body.drop-ready { background: #f5f8f5; }
+.route-day-body.drag-over { outline: 2px dashed var(--green); outline-offset: -5px; background: #eaf3ec; }
+.place-drag-handle { display: flex; align-items: center; justify-content: center; gap: 1px; padding: 3px; border: 0; color: #74827d; background: transparent; cursor: grab; touch-action: none; }
+.place-drag-handle:active { cursor: grabbing; }
+.place-drag-handle svg:first-child { color: #a0aaa5; }
+.route-place.is-dragging { opacity: .4; }
 .main-nav { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
 .main-nav button { min-height: 42px; padding: 9px 13px; font-size: 12px; }
 .main-nav button span { font-size: 12px; text-transform: uppercase; }
 .main-nav button > svg { display: none; }
 .secondary-nav { margin-left: 0; gap: 8px; }
 .profile-mini { margin-left: -16px; }
+.trip-heading-actions { display: flex; align-items: center; gap: 8px; }
+.trip-edit-panel { margin: -8px 0 20px; padding: 20px; }
+.trip-edit-panel h2 { margin: 0 0 14px; font: 19px 'Prata', serif; }
+.trip-edit-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.trip-edit-fields label { display: grid; gap: 6px; color: #66736e; font-size: 9px; font-weight: 650; }
+.trip-edit-fields input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: #fffefa; font-size: 10px; }
+.trip-edit-error { margin: 12px 0 0; color: #a14837; font-size: 9px; }
+.trip-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.trip-edit-actions button { min-height: 36px; padding: 0 13px; }
+.trip-heading-actions .secondary-action { min-height: 42px; padding: 0 13px; }
+.admin-user-count { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 5px; color: var(--green); background: var(--paper); font-size: 11px; font-weight: 700; }
+.admin-users-panel { padding: 0; overflow: hidden; }
+.admin-table-wrap { width: 100%; overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 10px; }
+.admin-table th { padding: 14px 16px; color: var(--muted); background: #f7f6f1; font-size: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: .45px; }
+.admin-table td { padding: 14px 16px; border-top: 1px solid var(--line); white-space: nowrap; }
+.admin-table td:first-child { min-width: 190px; white-space: normal; }
+.admin-table td strong, .admin-table td small { display: block; }
+.admin-table td strong { font-size: 10px; }
+.admin-table td small { margin-top: 3px; color: var(--muted); font-size: 9px; }
+.admin-role { color: #66736e; }
+.admin-role.is-admin { color: #a77824; font-weight: 700; }
+.admin-status { display: inline-flex; align-items: center; gap: 6px; color: #477354; }
+.admin-status i { width: 7px; height: 7px; border-radius: 50%; background: #6c9a72; }
+.admin-status.blocked { color: #ad4f3b; }
+.admin-status.blocked i { background: var(--coral); }
+.admin-toggle-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 0 9px; border: 1px solid transparent; border-radius: 5px; font-size: 8px; font-weight: 700; cursor: pointer; }
+.admin-toggle-button.block { color: #a94c37; border-color: #f0d0c8; background: #fff6f3; }
+.admin-toggle-button.unblock { color: #376f51; border-color: #cfe0d2; background: #f2f8f2; }
+.admin-toggle-button:disabled { opacity: .45; cursor: not-allowed; }
+.admin-error { margin: 12px 16px 0; color: #a14837; font-size: 9px; }
 @media (max-width: 1050px) {
   .main-nav { position: static; transform: none; }
   .main-nav button { min-height: 38px; padding: 7px 8px; font-size: 10px; }
   .main-nav button span { font-size: 10px; text-transform: uppercase; }
+  .trip-edit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 780px) {
   .nav-create-button { height: 32px; padding: 0 8px; font-size: 0; }
   .nav-create-button svg { width: 18px; }
+  .trip-heading-actions { width: 100%; flex-wrap: wrap; }
+  .trip-edit-fields { grid-template-columns: 1fr; }
 }

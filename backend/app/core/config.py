@@ -23,6 +23,18 @@ class Settings(BaseSettings):
     jwt_issuer: str = "routea"
     jwt_audience: str = "routea-client"
 
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_sender: str = "routea@localhost"
+    smtp_starttls: bool = False
+    smtp_use_tls: bool = False
+    email_verification_secret: SecretStr | None = None
+    email_verification_ttl_min: int = 10
+    email_verification_resend_interval_sec: int = 60
+    email_verification_max_attempts: int = 5
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE
         , env_file_encoding="utf-8"

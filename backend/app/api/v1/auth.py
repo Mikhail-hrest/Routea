@@ -9,20 +9,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import UserAlreadyExistError \
                                 , InvalidCredentialsError \
                                 , UserBlockedError \
+                                , EmailNotVerifiedError \
                                 , InvalidRefreshTokenError
 from app.core.config import settings
 from app.db.session import get_db
 from app.schemas.auth import RegisterRequest \
                             , LoginRequest \
-                            , LoginResponse
-from app.schemas.user import UserResponse
+                            , LoginResponse \
+                            , RegisterResponse \
+                            , EmailVerificationRequest \
+                            , ResendVerificationRequest
 from app.services.auth import AuthService
 
 router = APIRouter()
 
 @router.post(
     "/register"
-    , response_model=UserResponse
+    , response_model=RegisterResponse
     , status_code=status.HTTP_201_CREATED
 )
 async def register(
@@ -31,12 +34,38 @@ async def register(
 ):
     service = AuthService(db)
     try:
-        return await service.register(data)
+        user, email_sent = await service.register(data)
+        return RegisterResponse(email=user.email, verification_email_sent=email_sent)
     except UserAlreadyExistError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT
             , detail="user with this email already exist"
         ) from exc
+
+
+@router.post("/verify-email", status_code=status.HTTP_204_NO_CONTENT)
+async def verify_email(
+    data: EmailVerificationRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    service = AuthService(db)
+    try:
+        await service.verify_email(str(data.email), data.code)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="INVALID_OR_EXPIRED_VERIFICATION_CODE",
+        ) from exc
+
+
+@router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED)
+async def resend_verification(
+    data: ResendVerificationRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    service = AuthService(db)
+    await service.resend_email_verification(str(data.email))
+    return {"message": "If the address needs verification, a code has been sent."}
 
 @router.post("/login"
              , response_model=LoginResponse)
@@ -57,12 +86,16 @@ async def login(data:LoginRequest
             status_code=status.HTTP_401_UNAUTHORIZED
             , detail="Неверный логин или пароль"
         ) from exc
+    except EmailNotVerifiedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="EMAIL_NOT_VERIFIED",
+        ) from exc
     except UserBlockedError as exc:
         raise HTTPException(
-            status_code=HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN
-                , detail="Пользователь заблокирован") 
-        )from exc
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="USER_BLOCKED",
+        ) from exc
     response.set_cookie(
         key="refresh_token"
         , value=refresh_token
@@ -96,8 +129,14 @@ async def refresh(request: Request
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED
             , detail="Недействительный refresh token") from exc
+    except EmailNotVerifiedError as exc:
+        response.delete_cookie(key="refresh_token")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="EMAIL_NOT_VERIFIED",
+        ) from exc
     except UserBlockedError as exc:
-        raise HTTPException (
+        raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN
             , detail="Пользователь заблокирован") from exc
 

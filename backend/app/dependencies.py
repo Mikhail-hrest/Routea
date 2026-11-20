@@ -77,4 +77,10 @@ async def get_current_user(credentials:Annotated[HTTPAuthorizationCredentials | 
             , detail="Пользователь заблокирован"
         )
 
+    if not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="EMAIL_NOT_VERIFIED",
+        )
+
     return user

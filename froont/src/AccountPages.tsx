@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BedDouble,
+  Ban,
   CalendarDays,
   Check,
   Compass,
@@ -23,9 +24,10 @@ import {
   Sun,
   Utensils,
   UserRound,
+  Users,
   WalletCards,
 } from 'lucide-react'
-import { ApiError, frontendApi, type TripRecord, type User } from './services/frontendApi'
+import { ApiError, frontendApi, type AdminUser, type TripRecord, type UpdateTripPayload, type User } from './services/frontendApi'
 import type { BookingState } from './TripPlanner'
 
 type AuthPageProps = {
@@ -59,13 +61,15 @@ export function AuthPage({ initialMode, onAuthenticated, onModeChange }: AuthPag
     onModeChange(nextMode)
   }
 
-  const showVerification = () => {
+  const showVerification = (emailSent = true) => {
     setMode('verify')
     setPassword('')
     setConfirmation('')
     setVerificationCode('')
     setError('')
-    setSuccess('Если этот адрес можно использовать для регистрации, на него отправлен код подтверждения.')
+    setSuccess(emailSent
+      ? 'Код подтверждения отправлен на указанную почту.'
+      : 'Аккаунт создан, но письмо не отправилось. Попробуйте запросить код повторно.')
   }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -79,8 +83,8 @@ export function AuthPage({ initialMode, onAuthenticated, onModeChange }: AuthPag
     setSubmitting(true)
     try {
       if (mode === 'register') {
-        await frontendApi.register({ name, email, password })
-        showVerification()
+        const result = await frontendApi.register({ name, email, password })
+        showVerification(result.verificationEmailSent)
       } else if (mode === 'verify') {
         await frontendApi.verifyEmail({ email, code: verificationCode })
         changeMode('login')
@@ -91,7 +95,16 @@ export function AuthPage({ initialMode, onAuthenticated, onModeChange }: AuthPag
       }
     } catch (caught) {
       if (mode === 'register' && caught instanceof ApiError && caught.status === 409) {
-        showVerification()
+        setError(caught.message)
+      } else if (mode === 'login' && caught instanceof ApiError && caught.message === 'EMAIL_NOT_VERIFIED') {
+        setMode('verify')
+        setVerificationCode('')
+        try {
+          await frontendApi.resendVerification(email)
+          setSuccess('Почта ещё не подтверждена. Новый код отправлен на неё.')
+        } catch (resendError) {
+          setError(resendError instanceof ApiError ? resendError.message : 'Не удалось отправить код. Попробуйте ещё раз.')
+        }
       } else {
         setError(caught instanceof ApiError ? caught.message : 'Не удалось выполнить запрос. Попробуйте ещё раз.')
       }
@@ -165,6 +178,55 @@ export function ProfilePage({ user, onLogout }: { user: User; onLogout: () => vo
   )
 }
 
+export function AdminPage({ currentUserId }: { currentUserId: string }) {
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [busyUserId, setBusyUserId] = useState('')
+
+  useEffect(() => {
+    let mounted = true
+    frontendApi.listAdminUsers()
+      .then((result) => { if (mounted) setUsers(result) })
+      .catch((caught) => { if (mounted) setError(caught instanceof Error ? caught.message : 'Не удалось загрузить пользователей.') })
+      .finally(() => { if (mounted) setLoading(false) })
+    return () => { mounted = false }
+  }, [])
+
+  const toggleBlocked = async (user: AdminUser) => {
+    setBusyUserId(user.id)
+    setError('')
+    try {
+      const updated = await frontendApi.setAdminUserBlocked(user.id, !user.isBlocked)
+      setUsers((current) => current.map((item) => item.id === updated.id ? updated : item))
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Не удалось изменить статус пользователя.')
+    } finally {
+      setBusyUserId('')
+    }
+  }
+
+  return (
+    <section className="account-page admin-page">
+      <div className="page-heading"><div><p className="eyebrow coral-text">Управление Routea</p><h1>Пользователи</h1><p>Просмотр учётных записей и управление доступом.</p></div><span className="admin-user-count"><Users size={17} />{users.length}</span></div>
+      <section className="panel admin-users-panel">
+        {loading ? <div className="state-card">Загружаем пользователей…</div> : error && users.length === 0 ? <div className="state-card error">{error}</div> : users.length === 0 ? <div className="state-card">Пользователей пока нет.</div> : <>
+          {error && <p className="admin-error" role="alert">{error}</p>}
+          <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Пользователь</th><th>Роль</th><th>Дата регистрации</th><th>Статус</th><th>Действие</th></tr></thead>
+            <tbody>{users.map((item) => <tr key={item.id}>
+              <td><strong>{item.name}</strong><small>{item.email}</small></td>
+              <td><span className={`admin-role ${item.role === 'ADMIN' ? 'is-admin' : ''}`}>{item.role === 'ADMIN' ? 'Администратор' : 'Пользователь'}</span></td>
+              <td>{new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(item.createdAt))}</td>
+              <td><span className={`admin-status ${item.isBlocked ? 'blocked' : ''}`}><i />{item.isBlocked ? 'Заблокирован' : 'Активен'}</span></td>
+              <td><button className={`admin-toggle-button ${item.isBlocked ? 'unblock' : 'block'}`} disabled={item.id === currentUserId || busyUserId === item.id} title={item.id === currentUserId ? 'Нельзя заблокировать собственную учётную запись' : undefined} onClick={() => toggleBlocked(item)}>{item.isBlocked ? <><Check size={14} />Разблокировать</> : <><Ban size={14} />Заблокировать</>}</button></td>
+            </tr>)}</tbody>
+          </table></div>
+        </>}
+      </section>
+    </section>
+  )
+}
+
 type SettingsState = {
   theme: 'light' | 'dark'
   currency: 'RUB' | 'EUR' | 'USD'
@@ -194,6 +256,7 @@ export function SettingsPage({ user, onUserUpdate }: { user: User; onUserUpdate:
   const [name, setName] = useState(user.name)
   const [email, setEmail] = useState(user.email)
   const [profileMessage, setProfileMessage] = useState('')
+  const [profileSaving, setProfileSaving] = useState(false)
 
   useEffect(() => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
@@ -204,16 +267,25 @@ export function SettingsPage({ user, onUserUpdate }: { user: User; onUserUpdate:
     setSettings((current) => ({ ...current, notifications: { ...current.notifications, [key]: value } }))
   }
 
-  const saveProfile = (event: FormEvent<HTMLFormElement>) => {
+  const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setProfileMessage('')
     const trimmedName = name.trim()
     const normalizedEmail = email.trim().toLowerCase()
     if (trimmedName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       setProfileMessage('Проверьте имя и адрес электронной почты.')
       return
     }
-    onUserUpdate({ ...user, name: trimmedName, email: normalizedEmail })
-    setProfileMessage('Данные обновлены в текущем сеансе. Для сохранения на сервере нужно подключить API профиля.')
+    setProfileSaving(true)
+    try {
+      const updatedUser = await frontendApi.updateProfile({ name: trimmedName, email: normalizedEmail })
+      onUserUpdate(updatedUser)
+      setProfileMessage('Профиль сохранён.')
+    } catch (caught) {
+      setProfileMessage(caught instanceof Error ? caught.message : 'Не удалось сохранить профиль.')
+    } finally {
+      setProfileSaving(false)
+    }
   }
 
   return (
@@ -249,7 +321,7 @@ export function SettingsPage({ user, onUserUpdate }: { user: User; onUserUpdate:
           <form onSubmit={saveProfile}>
             <label>Имя<input value={name} onChange={(event) => setName(event.target.value)} minLength={2} required /></label>
             <label>Email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
-            <button className="primary-action" type="submit"><Save />Сохранить данные</button>
+            <button className="primary-action" type="submit" disabled={profileSaving}>{profileSaving ? 'Сохраняем…' : <><Save />Сохранить данные</>}</button>
             {profileMessage && <p className="settings-hint" role="status">{profileMessage}</p>}
           </form>
         </section>
@@ -284,7 +356,30 @@ export function TripsPage({ refreshKey, onCreate, onOpen }: TripsPageProps) {
   )
 }
 
-export function TripDetailsIntro({ trip, booking, onBack, onContinue }: { trip: TripRecord; booking: BookingState; onBack: () => void; onContinue: () => void }) {
+export function TripDetailsIntro({ trip, booking, onBack, onContinue, onUpdate }: { trip: TripRecord; booking: BookingState; onBack: () => void; onContinue: () => void; onUpdate: (payload: UpdateTripPayload) => Promise<TripRecord> }) {
+  const [editing, setEditing] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [form, setForm] = useState<UpdateTripPayload>({ name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget })
+
+  useEffect(() => {
+    setForm({ name: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget })
+  }, [trip.id, trip.name, trip.destination, trip.startDate, trip.endDate, trip.budget])
+
+  const saveTrip = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSaving(true)
+    setEditError('')
+    try {
+      await onUpdate(form)
+      setEditing(false)
+    } catch (caught) {
+      setEditError(caught instanceof Error ? caught.message : 'Не удалось сохранить поездку.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const tripPlaces = [...booking.places].sort((a, b) => (a.day ?? 1) - (b.day ?? 1))
   const routeItems = [
     ...(booking.flight ? [{ key: 'flight', day: 1, title: `Вылет в ${trip.destination.split(',')[0]}`, note: `${booking.origin} → ${trip.destination.split(',')[0]} · ${booking.flight.departure}`, Icon: Plane }] : []),
@@ -305,7 +400,19 @@ export function TripDetailsIntro({ trip, booking, onBack, onContinue }: { trip: 
   return (
     <section className="trip-detail-intro trip-overview-page">
       <button className="back-link" onClick={onBack}><ArrowLeft />Все поездки</button>
-      <header className="trip-overview-heading"><div><p className="eyebrow coral-text">{trip.destination}</p><h1>{trip.name}</h1><p><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)} <span>·</span> Бюджет {trip.budget.toLocaleString('ru-RU')} ₽</p></div><button className="primary-action" onClick={onContinue}>Продолжить планирование <ArrowRight /></button></header>
+      <header className="trip-overview-heading"><div><p className="eyebrow coral-text">{trip.destination}</p><h1>{trip.name}</h1><p><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)} <span>·</span> Бюджет {trip.budget.toLocaleString('ru-RU')} ₽</p></div><div className="trip-heading-actions"><button className="secondary-action" onClick={() => { setEditing((current) => !current); setEditError('') }}>{editing ? 'Закрыть редактор' : 'Редактировать поездку'}</button><button className="primary-action" onClick={onContinue}>Продолжить планирование <ArrowRight /></button></div></header>
+      {editing && <form className="trip-edit-panel panel" onSubmit={saveTrip}>
+        <h2>Данные поездки</h2>
+        <div className="trip-edit-fields">
+          <label>Название поездки<input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} minLength={2} maxLength={120} required /></label>
+          <label>Город или страна<input value={form.destination} onChange={(event) => setForm({ ...form, destination: event.target.value })} minLength={2} maxLength={255} required /></label>
+          <label>Дата начала<input type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} required /></label>
+          <label>Дата окончания<input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} min={form.startDate} required /></label>
+          <label>Планируемый бюджет, ₽<input type="number" value={form.budget} onChange={(event) => setForm({ ...form, budget: Number(event.target.value) })} min="1" step="1" required /></label>
+        </div>
+        {editError && <p className="trip-edit-error" role="alert">{editError}</p>}
+        <div className="trip-edit-actions"><button type="button" className="secondary-action" onClick={() => setEditing(false)}>Отмена</button><button className="primary-action" type="submit" disabled={saving}>{saving ? 'Сохраняем…' : 'Сохранить изменения'}</button></div>
+      </form>}
       <div className="trip-detail-panels">
         <section className="panel trip-itinerary-panel">
           <div className="overview-card-title"><h2>Маршрут</h2><span>{routeItems.length ? `${routeItems.length} пунктов` : 'Пока пусто'}</span></div>

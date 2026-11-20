@@ -55,3 +55,17 @@ class LoginResponse(BaseModel):
     token_type: str="Bearer"
     expires_in: int
 
+
+class RegisterResponse(BaseModel):
+    email: EmailStr
+    verification_email_sent: bool
+
+
+class EmailVerificationRequest(BaseModel):
+    email: EmailStr
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+

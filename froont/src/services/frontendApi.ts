@@ -5,6 +5,9 @@ type BackendUser = {
   id: string
   name: string
   email: string
+  role: string
+  is_blocked: boolean
+  email_verified: boolean
   created_at: string
 }
 
@@ -12,6 +15,11 @@ type BackendTokenResponse = {
   access_token: string
   token_type: string
   expires_in: number
+}
+
+type BackendRegisterResponse = {
+  email: string
+  verification_email_sent: boolean
 }
 
 type BackendError = {
@@ -36,7 +44,11 @@ export type User = {
   name: string
   email: string
   createdAt: string
+  role?: string
+  isBlocked?: boolean
 }
+
+export type AdminUser = User & { role: string; isBlocked: boolean }
 
 type StoredUser = User & { passwordHash: string }
 
@@ -60,6 +72,8 @@ export type TripDayRecord = {
 }
 
 export type CreateTripPayload = Pick<TripRecord, 'name' | 'destination' | 'startDate' | 'endDate' | 'budget'>
+export type UpdateTripPayload = CreateTripPayload
+export type UpdateProfilePayload = Pick<User, 'name' | 'email'>
 
 export class ApiError extends Error {
   status: number
@@ -203,7 +217,7 @@ export const frontendApi = {
   //todo: CHANGED
   async register(
     payload: { name: string; email: string; password: string }
-  ): Promise<User> {
+  ): Promise<{ verificationEmailSent: boolean }> {
     const name = payload.name.trim()
     const email = payload.email.trim().toLowerCase()
     const password = payload.password
@@ -234,7 +248,7 @@ export const frontendApi = {
         name, email, password
       })
     })
-    const data = await response.json() as BackendUser | BackendError
+    const data = await response.json() as BackendRegisterResponse | BackendError
 
     if (!response.ok)
     {
@@ -243,7 +257,9 @@ export const frontendApi = {
 
       if (typeof errorData.detail === 'string')
       {
-        message = errorData.detail
+        message = response.status === 409
+          ? 'Аккаунт с таким email уже существует.'
+          : errorData.detail
       } else if (Array.isArray(errorData.detail))
       {
         message = errorData.detail
@@ -254,12 +270,8 @@ export const frontendApi = {
       throw new ApiError(response.status, message)
     }
 
-    const user = data as BackendUser
     return {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      createdAt: user.created_at
+      verificationEmailSent: (data as BackendRegisterResponse).verification_email_sent,
     }
   },
 
@@ -308,6 +320,9 @@ async login(payload: {email: string; password: string}): Promise<{ user: User; a
   if (!response.ok)
   {
     const errorData = data as BackendError
+    if (response.status === 403 && errorData.detail === 'EMAIL_NOT_VERIFIED') {
+      throw new ApiError(403, 'EMAIL_NOT_VERIFIED')
+    }
     let message = 'Неверный email или пароль.'
     if (typeof errorData.detail == 'string')
     {
@@ -347,7 +362,9 @@ async login(payload: {email: string; password: string}): Promise<{ user: User; a
     id: backendUser.id,
     name: backendUser.name,
     email: backendUser.email,
-    createdAt: backendUser.created_at
+    createdAt: backendUser.created_at,
+    role: backendUser.role,
+    isBlocked: backendUser.is_blocked,
   }
   localStorage.setItem(KEYS.currentUserId, user.id)
   return {
@@ -400,8 +417,64 @@ async login(payload: {email: string; password: string}): Promise<{ user: User; a
       id: backendUser.id,
       name: backendUser.name,
       email: backendUser.email,
-      createdAt: backendUser.created_at
+      createdAt: backendUser.created_at,
+      role: backendUser.role,
+      isBlocked: backendUser.is_blocked,
     }
+  },
+
+  async updateProfile(payload: UpdateProfilePayload): Promise<User> {
+    const name = payload.name.trim()
+    const email = payload.email.trim().toLowerCase()
+    if (name.length < 2) throw new ApiError(422, 'Имя должно содержать минимум 2 символа.')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(422, 'Введите корректный email.')
+
+    const response = await authFetch(`${API_URL}/users/me`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email }),
+    })
+    const data = await response.json() as BackendUser | BackendError
+    if (!response.ok) {
+      const detail = (data as BackendError).detail
+      const message = typeof detail === 'string' ? detail : 'Не удалось сохранить профиль.'
+      throw new ApiError(response.status, message)
+    }
+
+    const updated = data as BackendUser
+    return { id: updated.id, name: updated.name, email: updated.email, createdAt: updated.created_at, role: updated.role, isBlocked: updated.is_blocked }
+  },
+
+  async listAdminUsers(): Promise<AdminUser[]> {
+    const response = await authFetch(`${API_URL}/admin/users`)
+    const data = await response.json() as BackendUser[] | BackendError
+    if (!response.ok) {
+      const detail = (data as BackendError).detail
+      throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Не удалось загрузить список пользователей.')
+    }
+    return (data as BackendUser[]).map((item) => ({
+      id: item.id,
+      name: item.name,
+      email: item.email,
+      createdAt: item.created_at,
+      role: item.role,
+      isBlocked: item.is_blocked,
+    }))
+  },
+
+  async setAdminUserBlocked(userId: string, isBlocked: boolean): Promise<AdminUser> {
+    const response = await authFetch(`${API_URL}/admin/users/${encodeURIComponent(userId)}/block`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_blocked: isBlocked }),
+    })
+    const data = await response.json() as BackendUser | BackendError
+    if (!response.ok) {
+      const detail = (data as BackendError).detail
+      throw new ApiError(response.status, typeof detail === 'string' ? detail : 'Не удалось изменить статус учётной записи.')
+    }
+    const item = data as BackendUser
+    return { id: item.id, name: item.name, email: item.email, createdAt: item.created_at, role: item.role, isBlocked: item.is_blocked }
   },
 
   
@@ -500,6 +573,38 @@ async getTrip(id: string): Promise<TripRecord> {
   const data = await response.json() as BackendTrip
 
   return mapTrip(data)
+},
+
+async updateTrip(id: string, payload: UpdateTripPayload): Promise<TripRecord> {
+  const name = payload.name.trim()
+  const destination = payload.destination.trim()
+  if (name.length < 2) throw new ApiError(422, 'Название поездки должно содержать минимум 2 символа.')
+  if (destination.length < 2) throw new ApiError(422, 'Укажите город или страну назначения.')
+  if (!payload.startDate || !payload.endDate || payload.endDate < payload.startDate) {
+    throw new ApiError(422, 'Проверьте даты поездки.')
+  }
+  if (!Number.isFinite(payload.budget) || payload.budget <= 0) {
+    throw new ApiError(422, 'Бюджет должен быть больше нуля.')
+  }
+
+  const response = await authFetch(`${API_URL}/trips/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: name,
+      destination,
+      start_date: payload.startDate,
+      end_date: payload.endDate,
+      planned_budget: payload.budget.toFixed(2),
+    }),
+  })
+  const data = await response.json() as BackendTrip | BackendError
+  if (!response.ok) {
+    const detail = (data as BackendError).detail
+    const message = typeof detail === 'string' ? detail : 'Не удалось сохранить поездку.'
+    throw new ApiError(response.status, message)
+  }
+  return mapTrip(data as BackendTrip)
 },
 async listTripDays(tripId: string): Promise<TripDayRecord[]> {
   const response = await authFetch(

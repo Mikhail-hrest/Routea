@@ -13,6 +13,7 @@ import {
   Clock,
   Coffee,
   ExternalLink,
+  GripVertical,
   Hotel,
   Landmark,
   MapPin,
@@ -271,6 +272,8 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
   const [tripDays, setTripDays] = useState<TripDayRecord[]>([])
   const [daysLoading, setDaysLoading] = useState(false)
   const [daysError, setDaysError] = useState('')
+  const [draggingPlaceId, setDraggingPlaceId] = useState<number | null>(null)
+  const [dropTargetDay, setDropTargetDay] = useState<number | null>(null)
   const selectedPlace = typeof activeMarker === 'number' ? nearbyPlaces.find((place) => place.id === activeMarker) : null
   const flightCost = booking.flight?.price ?? 0
   const hotelCost = booking.hotel?.total ?? 0
@@ -408,6 +411,23 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
     notify(`${place.title} добавлено в день ${day}`)
   }
 
+  const movePlaceToDay = (placeId: number, day: number) => {
+    const place = booking.places.find((item) => item.id === placeId)
+    if (!place || place.day === day) {
+      setDraggingPlaceId(null)
+      setDropTargetDay(null)
+      return
+    }
+
+    setBooking((current) => ({
+      ...current,
+      places: current.places.map((item) => item.id === placeId ? { ...item, day } : item),
+    }))
+    notify(`${place.title} перенесено в день ${day}`)
+    setDraggingPlaceId(null)
+    setDropTargetDay(null)
+  }
+
   const groupedPlaces = useMemo(
     () => tripDays.map((tripDay, index) => {
       const day = index + 1
@@ -481,10 +501,37 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
               <div><strong>День {day}</strong><small>{formatDate(dayDate)}</small></div>
               <b>{items.length} мест · {dayExpenses.toLocaleString('ru-RU')} ₽</b>
             </header>
-            <div className="route-day-body">
+            <div
+              className={`route-day-body ${dropTargetDay === day ? 'drag-over' : ''} ${draggingPlaceId !== null ? 'drop-ready' : ''}`}
+              onDragOver={(event) => {
+                event.preventDefault()
+                if (draggingPlaceId !== null) setDropTargetDay(day)
+              }}
+              onDragLeave={(event) => {
+                const related = event.relatedTarget as Node | null
+                if (dropTargetDay === day && (!related || !event.currentTarget.contains(related))) setDropTargetDay(null)
+              }}
+              onDrop={(event) => {
+                event.preventDefault()
+                const placeId = Number(event.dataTransfer.getData('text/plain')) || draggingPlaceId
+                if (placeId !== null) movePlaceToDay(placeId, day)
+              }}
+            >
               {day === 1 && booking.hotel && <div className="route-place hotel"><BedDouble /><div><strong>{booking.hotel.name}</strong><span>Ваш отель · точка старта</span></div></div>}
-              {items.map((place) => <div className="route-place" key={place.id}>
-                <MapPin />
+              {items.map((place) => <div className={`route-place ${draggingPlaceId === place.id ? 'is-dragging' : ''}`} key={place.id}>
+                <button
+                  type="button"
+                  className="place-drag-handle"
+                  draggable
+                  aria-label={`Перетащить ${place.title} в другой день`}
+                  title="Перетащите в карточку другого дня"
+                  onDragStart={(event) => {
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', String(place.id))
+                    setDraggingPlaceId(place.id)
+                  }}
+                  onDragEnd={() => { setDraggingPlaceId(null); setDropTargetDay(null) }}
+                ><GripVertical size={15} /><MapPin size={13} /></button>
                 <div className="route-place-details">
                   <strong>{place.title}</strong><span>{place.category} · {place.distance}</span>
                   <div className="place-expense-fields">
@@ -495,7 +542,6 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
                     <label><span>Заметка</span><input type="text" value={place.expenseNote ?? ''} placeholder="Например: обед на двоих" aria-label={`Заметка к ${place.title}`} onChange={(event) => setBooking({ ...booking, places: booking.places.map((item) => item.id === place.id ? { ...item, expenseNote: event.target.value } : item) })} /></label>
                   </div>
                 </div>
-                <select aria-label="Перенести в другой день" value={place.day} onChange={(event) => setBooking({ ...booking, places: booking.places.map((item) => item.id === place.id ? { ...item, day: Number(event.target.value) } : item) })}>{groupedPlaces.map(({ day }) => (<option key={day} value={day}>День {day}</option>))}</select>
               </div>)}
               {items.length === 0 && !(day === 1 && booking.hotel) && <button onClick={() => setWorkspaceTab('map')}><Plus />Добавить место</button>}
             </div>
