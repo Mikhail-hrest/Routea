@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { ApiError, frontendApi, type AdminUser, type TripRecord, type UpdateTripPayload, type User } from './services/frontendApi'
 import type { BookingState } from './TripPlanner'
+import { tripBudgetTotals } from './budgetAdapters'
 
 type AuthPageProps = {
   initialMode: 'login' | 'register'
@@ -351,12 +352,12 @@ export function TripsPage({ refreshKey, onCreate, onOpen }: TripsPageProps) {
   return (
     <section className="account-page trips-page">
       <div className="page-heading"><div><p className="eyebrow coral-text">Ваши приключения</p><h1>Мои поездки</h1><p>Все запланированные и завершённые путешествия.</p></div><button className="create-button" onClick={onCreate}><Plus />Новая поездка</button></div>
-      {loading ? <div className="state-card panel">Загружаем поездки…</div> : error ? <div className="state-card panel error">{error}</div> : trips.length === 0 ? <div className="empty-trips panel"><span><Compass /></span><p className="eyebrow coral-text">Пока здесь тихо</p><h2>Создайте первую поездку</h2><p>Укажите направление, даты и бюджет — Routea поможет собрать остальной план.</p><button className="primary-action" onClick={onCreate}><Plus />Создать поездку</button></div> : <div className="saved-trips-grid">{trips.map((trip, index) => <article key={trip.id} className={`saved-trip-card trip-tone-${index % 3}`}><div className="saved-trip-cover"><span>Запланировано</span><i><Compass /></i></div><div className="saved-trip-body"><p><MapPin />{trip.destination}</p><h3>{trip.name}</h3><div className="saved-trip-facts"><span><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)}</span><span><WalletCards />{trip.budget.toLocaleString('ru-RU')} ₽</span></div><button onClick={() => onOpen(trip)}>Открыть поездку <ArrowRight /></button></div></article>)}</div>}
+      {loading ? <div className="state-card panel">Загружаем поездки…</div> : error ? <div className="state-card panel error">{error}</div> : trips.length === 0 ? <div className="empty-trips panel"><span><Compass /></span><p className="eyebrow coral-text">Пока здесь тихо</p><h2>Создайте первую поездку</h2><p>Укажите направление, даты и бюджет — Routea поможет собрать остальной план.</p><button className="primary-action" onClick={onCreate}><Plus />Создать поездку</button></div> : <div className="saved-trips-grid">{trips.map((trip, index) => <article key={trip.id} className={`saved-trip-card trip-tone-${index % 3}`}><div className="saved-trip-cover"><span>Запланировано</span><i><Compass /></i></div><div className="saved-trip-body"><p><MapPin />{trip.destination}</p><h3>{trip.name}</h3><div className="saved-trip-facts"><span><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)}</span><span><WalletCards />{trip.budget.toLocaleString('ru-RU')} {trip.currency}</span></div><button onClick={() => onOpen(trip)}>Открыть поездку <ArrowRight /></button></div></article>)}</div>}
     </section>
   )
 }
 
-export function TripDetailsIntro({ trip, booking, onBack, onContinue, onUpdate }: { trip: TripRecord; booking: BookingState; onBack: () => void; onContinue: () => void; onUpdate: (payload: UpdateTripPayload) => Promise<TripRecord> }) {
+export function TripDetailsIntro({ trip, booking, offersLoading, offersError, onBack, onContinue, onUpdate }: { trip: TripRecord; booking: BookingState; offersLoading: boolean; offersError: string; onBack: () => void; onContinue: () => void; onUpdate: (payload: UpdateTripPayload) => Promise<TripRecord> }) {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState('')
@@ -386,21 +387,22 @@ export function TripDetailsIntro({ trip, booking, onBack, onContinue, onUpdate }
     ...(booking.hotel ? [{ key: 'hotel', day: 1, title: 'Заселение в отель', note: booking.hotel.name, Icon: BedDouble }] : []),
     ...tripPlaces.map((place) => ({ key: `place-${place.id}`, day: place.day ?? 1, title: place.title, note: `${place.category}${place.expenseNote ? ` · ${place.expenseNote}` : ''}`, Icon: MapPin })),
   ].sort((a, b) => a.day - b.day)
-  const routeExpenses = booking.places.reduce((sum, place) => sum + (place.plannedCost ?? 0), 0)
+  const totals = tripBudgetTotals(booking)
+  const hasForeignCurrencyOffers = totals.hasUnconvertedOffers
   const expenses = [
-    { label: 'Авиабилеты', value: booking.flight?.price ?? 0, Icon: Plane },
-    { label: 'Проживание', value: booking.hotel?.total ?? 0, Icon: BedDouble },
-    { label: 'Места маршрута', value: routeExpenses, Icon: MapPin },
-    { label: 'Прочие расходы', value: booking.otherExpenses, Icon: Utensils },
+    { label: 'Авиабилеты', value: totals.flight, Icon: Plane },
+    { label: 'Проживание', value: totals.hotel, Icon: BedDouble },
+    { label: 'Места маршрута', value: totals.route, Icon: MapPin },
+    { label: 'Дополнительные расходы', value: totals.other, Icon: Utensils },
   ]
-  const planned = expenses.reduce((sum, item) => sum + item.value, 0)
-  const left = trip.budget - planned
+  const planned = totals.planned
+  const left = totals.remaining
   const progress = trip.budget > 0 ? Math.min(100, Math.round(planned / trip.budget * 100)) : 0
 
   return (
     <section className="trip-detail-intro trip-overview-page">
       <button className="back-link" onClick={onBack}><ArrowLeft />Все поездки</button>
-      <header className="trip-overview-heading"><div><p className="eyebrow coral-text">{trip.destination}</p><h1>{trip.name}</h1><p><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)} <span>·</span> Бюджет {trip.budget.toLocaleString('ru-RU')} ₽</p></div><div className="trip-heading-actions"><button className="secondary-action" onClick={() => { setEditing((current) => !current); setEditError('') }}>{editing ? 'Закрыть редактор' : 'Редактировать поездку'}</button><button className="primary-action" onClick={onContinue}>Продолжить планирование <ArrowRight /></button></div></header>
+      <header className="trip-overview-heading"><div><p className="eyebrow coral-text">{trip.destination}</p><h1>{trip.name}</h1><p><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)} <span>·</span> Бюджет {trip.budget.toLocaleString('ru-RU')} {trip.currency}</p></div><div className="trip-heading-actions"><button className="secondary-action" onClick={() => { setEditing((current) => !current); setEditError('') }}>{editing ? 'Закрыть редактор' : 'Редактировать поездку'}</button><button className="primary-action" onClick={onContinue}>Продолжить планирование <ArrowRight /></button></div></header>
       {editing && <form className="trip-edit-panel panel" onSubmit={saveTrip}>
         <h2>Данные поездки</h2>
         <div className="trip-edit-fields">
@@ -415,8 +417,8 @@ export function TripDetailsIntro({ trip, booking, onBack, onContinue, onUpdate }
       </form>}
       <div className="trip-detail-panels">
         <section className="panel trip-itinerary-panel">
-          <div className="overview-card-title"><h2>Маршрут</h2><span>{routeItems.length ? `${routeItems.length} пунктов` : 'Пока пусто'}</span></div>
-          {routeItems.length ? <div className="trip-detail-timeline">{routeItems.map((item) => {
+          <div className="overview-card-title"><h2>Маршрут</h2><span>{offersLoading ? 'Загружаем…' : routeItems.length ? `${routeItems.length} пунктов` : 'Пока пусто'}</span></div>
+          {offersLoading ? <div className="trip-detail-empty"><p>Загружаем рейсы, отели и маршрут из PostgreSQL…</p></div> : routeItems.length ? <div className="trip-detail-timeline">{routeItems.map((item) => {
             const dayDate = new Date(new Date(`${trip.startDate}T12:00:00`).getTime() + (item.day - 1) * 86400000)
             const date = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(dayDate)
             return <article key={item.key}><time><strong>{date}</strong><small>День {item.day}</small></time><i /><span className="trip-timeline-icon"><item.Icon /></span><div><strong>{item.title}</strong><small>{item.note}</small></div></article>
@@ -424,8 +426,10 @@ export function TripDetailsIntro({ trip, booking, onBack, onContinue, onUpdate }
         </section>
         <aside className="panel trip-budget-panel">
           <div className="overview-card-title"><h2>Бюджет</h2><span>{progress}%</span></div>
-          <div className="trip-budget-summary"><div className="trip-budget-donut" style={{ background: `conic-gradient(var(--green) ${progress}%, #e6e8e2 ${progress}%)` }}><div><strong>{planned.toLocaleString('ru-RU')} ₽</strong><small>из {trip.budget.toLocaleString('ru-RU')} ₽</small></div></div><div className="trip-budget-left"><small>Осталось</small><strong className={left < 0 ? 'over-budget' : ''}>{Math.abs(left).toLocaleString('ru-RU')} ₽</strong></div></div>
-          <div className="trip-budget-breakdown">{expenses.map(({ label, value, Icon }) => <div key={label}><Icon /><span>{label}</span><strong>{value.toLocaleString('ru-RU')} ₽</strong></div>)}</div>
+          <div className="trip-budget-summary"><div className="trip-budget-donut" style={{ background: `conic-gradient(var(--green) ${progress}%, #e6e8e2 ${progress}%)` }}><div><strong>{planned.toLocaleString('ru-RU')} {trip.currency}</strong><small>из {trip.budget.toLocaleString('ru-RU')} {trip.currency}</small></div></div><div className="trip-budget-left"><small>Осталось</small><strong className={left < 0 ? 'over-budget' : ''}>{Math.abs(left).toLocaleString('ru-RU')} {trip.currency}</strong></div></div>
+          <div className="trip-budget-breakdown">{expenses.map(({ label, value, Icon }) => <div key={label}><Icon /><span>{label}</span><strong>{value.toLocaleString('ru-RU')} {trip.currency}</strong></div>)}</div>
+          {hasForeignCurrencyOffers && <p className="saved-currency-notice">Варианты в другой валюте не учитываются в бюджете {trip.currency}: конвертация пока не подключена.</p>}
+          {offersError && <p className="saved-currency-notice" role="alert">Не удалось загрузить данные поездки: {offersError}</p>}
           <button className="trip-budget-link" onClick={onContinue}>Управление бюджетом <ArrowRight /></button>
         </aside>
       </div>

@@ -786,3 +786,51 @@ body, body * { font-family: 'Inter', system-ui, sans-serif !important; }
   .trip-heading-actions { width: 100%; flex-wrap: wrap; }
   .trip-edit-fields { grid-template-columns: 1fr; }
 }
+
+/* Saved offers from the backend are separate from the demo-search catalogue. */
+.saved-offers { margin-top: 20px; }
+.saved-offers .results-heading { align-items: center; }
+.saved-offer-hint { color: var(--muted, #777f7b); font-size: 13px; margin: 8px 0 12px; }
+.saved-offer-items { display: grid; gap: 10px; }
+.saved-offer-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.saved-offer-item > div:first-child { min-width: 220px; flex: 1; display: grid; gap: 5px; }
+.saved-offer-item strong { font-size: 14px; color: var(--ink); }
+.saved-offer-item span, .saved-offer-item small { display: block; color: var(--muted, #777f7b); font-size: 12px; line-height: 1.5; }
+.saved-offer-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.saved-offer-buttons button, .saved-offer-buttons a { display: inline-flex; gap: 5px; align-items: center; justify-content: center; background: var(--paper); border: 1px solid var(--line); color: var(--ink); border-radius: 7px; padding: 9px 12px; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.saved-offer-buttons .chosen { color: #356954; border-color: #9ab8a7; background: #e8f1ec; }
+.saved-offer-buttons .remove { color: #ac4438; border-color: #e8c1bc; }
+.saved-offer-buttons button:disabled { opacity: .6; cursor: wait; }
+.saved-offer-buttons a:hover, .saved-offer-buttons button:not(:disabled):hover { border-color: var(--coral); }
+.saved-currency-notice { grid-column: 1/-1; margin: 0; padding: 12px 16px; border: 1px solid #e8cca2; border-radius: 8px; background: #fff7e6; color: #77542d; font-size: 13px; }
+@media (max-width: 520px) {
+  .saved-offer-item { align-items: stretch; }
+  .saved-offer-item > div:first-child { min-width: 100%; }
+  .saved-offer-buttons { width: 100%; }
+}
+
+.flight-price button { height: auto; min-height: 32px; padding: 6px 7px; line-height: 1.3; }
+
+/* Saved budget records (Routea expenses API). */
+.budget-manual-expenses { margin-top: 16px; padding: 22px; }
+.budget-manual-expenses > h3 { margin: 4px 0 8px; font-size: 1.3rem; }
+.budget-manual-expenses > p:not(.eyebrow) { font-size: 0.89rem; color: var(--muted, #747b75); }
+.budget-expenses-list { margin: 16px 0; display: grid; gap: 8px; }
+.budget-expense-item { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 0; border-bottom: 1px solid #e8e9e3; }
+.budget-expense-item > div { flex: 1 1 175px; min-width: 0; display: grid; gap: 4px; }
+.budget-expense-item small { color: #74817b; font-size: .79rem; }
+.budget-expense-item b { font-size: .91rem; }
+.budget-expense-item button, .budget-expense-actions button { padding: 8px 11px; font-size: .83rem; border-radius: 7px; cursor: pointer; }
+.budget-delete-button { color: #ad453e; background: #fff7f5; border: 1px solid #efdad5; }
+.budget-expense-item button:not(.budget-delete-button) { background: white; border: 1px solid #dfe3dd; color: #31564c; }
+.budget-expense-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.budget-expense-form h4 { grid-column: 1 / -1; margin: 0; }
+.budget-expense-form label { display: grid; gap: 6px; font-size: .81rem; color: #4a5a52; font-weight: 600; }
+.budget-expense-form input, .budget-expense-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 10px; border: 1px solid #d8ddd8; border-radius: 7px; background: white; color: #1d3630; font: inherit; }
+.budget-expense-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 7px; }
+.budget-expense-actions button:disabled, .budget-expense-item button:disabled { opacity: .55; cursor: not-allowed; }
+.place-expense-fields .budget-expense-actions { margin-top: 4px; }
+.place-expense-fields .budget-expense-actions .secondary-action { width: auto; }
+@media (max-width: 660px) { .budget-expense-form { grid-template-columns: 1fr; } }
+
+.trip-budget-layout > .budget-manual-expenses { grid-column: 1 / -1; }

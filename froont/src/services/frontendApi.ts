@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000/api/v1'
+const API_URL = import.meta.env?.VITE_API_URL ?? 'http://127.0.0.1:8000/api/v1'
 
 // это то, какие поля приходят с API. поля немного разные но это норм, пусть будет так
 type BackendUser = {
@@ -70,6 +70,102 @@ export type TripDayRecord = {
   trip_id: string
   day_date: string
 }
+
+// Already-existing FastAPI /trips/{trip_id}/days/{day_id}/places contract.
+export type SavedPlace = {
+  id: string
+  trip_day_id: string
+  name: string
+  address: string | null
+  planned_time: string | null
+  note: string | null
+  position: number
+  created_at: string
+  updated_at: string
+}
+
+export type CreatePlacePayload = {
+  name: string
+  address?: string | null
+  note?: string | null
+  planned_time?: string | null
+}
+
+// Saved offers are records returned by FastAPI (not search-provider results).
+export type SavedFlight = {
+  id: string
+  trip_id: string
+  provider: string
+  provider_offer_id: string | null
+  airline: string
+  flight_number: string | null
+  origin: string
+  destination: string
+  departure_at: string
+  arrival_at: string
+  passengers: number
+  total_price: string
+  currency: string
+  booking_url: string | null
+  quoted_at: string
+  created_at: string
+  updated_at: string
+}
+
+export type SavedHotel = {
+  id: string
+  trip_id: string
+  provider: string
+  provider_hotel_id: string | null
+  provider_offer_id: string | null
+  name: string
+  address: string | null
+  check_in: string
+  check_out: string
+  guests: number
+  rooms: number
+  nightly_price: string | null
+  total_price: string
+  currency: string
+  booking_url: string | null
+  quoted_at: string
+  created_at: string
+  updated_at: string
+}
+
+export type CreateFlightPayload = Pick<SavedFlight,
+  'provider' | 'provider_offer_id' | 'airline' | 'flight_number' |
+  'origin' | 'destination' | 'departure_at' | 'arrival_at' |
+  'passengers' | 'total_price' | 'currency' | 'booking_url'>
+
+export type CreateHotelPayload = Pick<SavedHotel,
+  'provider' | 'provider_hotel_id' | 'provider_offer_id' | 'name' | 'address' |
+  'check_in' | 'check_out' | 'guests' | 'rooms' |
+  'nightly_price' | 'total_price' | 'currency' | 'booking_url'>
+
+export type ExpenseCategoryCode = 'TRANSPORT' | 'ACCOMMODATION' | 'FOOD' | 'ENTERTAINMENT' | 'SHOPPING' | 'OTHER'
+
+export type ExpenseRecord = {
+  id: string
+  trip_id: string
+  place_id: string | null
+  category_code: ExpenseCategoryCode
+  description: string
+  amount: string
+  currency: string
+  expense_date: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type CreateExpensePayload = {
+  category_code: ExpenseCategoryCode
+  description: string
+  amount: string
+  expense_date?: string | null
+}
+
+export type UpdateExpensePayload = Partial<CreateExpensePayload>
 
 export type CreateTripPayload = Pick<TripRecord, 'name' | 'destination' | 'startDate' | 'endDate' | 'budget'>
 export type UpdateTripPayload = CreateTripPayload
@@ -196,6 +292,29 @@ async function authFetch(
   return response
 }
 
+
+async function savedOfferRequest<T>(url: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: object): Promise<T> {
+  const response = await authFetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  if (!response.ok) {
+    let message = 'Не удалось сохранить данные поездки.'
+    try {
+      const error = await response.json() as BackendError
+      if (typeof error.detail === 'string') message = error.detail
+      else if (Array.isArray(error.detail)) {
+        message = error.detail.map((item) => item.msg).filter(Boolean).join('; ') || message
+      }
+    } catch { /* Response may not have a JSON body. */ }
+    if (response.status === 401) message = 'Сессия истекла. Войдите снова.'
+    if (response.status === 404) message = 'Поездка или сохранённый вариант не найдены.'
+    throw new ApiError(response.status, message)
+  }
+  if (response.status === 204) return undefined as T
+  return await response.json() as T
+}
 
 function mapTrip(data: BackendTrip): TripRecord {
   return {
@@ -606,6 +725,92 @@ async updateTrip(id: string, payload: UpdateTripPayload): Promise<TripRecord> {
   }
   return mapTrip(data as BackendTrip)
 },
+async listSavedFlights(tripId: string): Promise<SavedFlight[]> {
+  return savedOfferRequest<SavedFlight[]>(`${API_URL}/trips/${encodeURIComponent(tripId)}/flights`, 'GET')
+},
+
+async createSavedFlight(tripId: string, payload: CreateFlightPayload): Promise<SavedFlight> {
+  return savedOfferRequest<SavedFlight>(`${API_URL}/trips/${encodeURIComponent(tripId)}/flights`, 'POST', payload)
+},
+
+async deleteSavedFlight(tripId: string, flightId: string): Promise<void> {
+  return savedOfferRequest<void>(`${API_URL}/trips/${encodeURIComponent(tripId)}/flights/${encodeURIComponent(flightId)}`, 'DELETE')
+},
+
+async listSavedHotels(tripId: string): Promise<SavedHotel[]> {
+  return savedOfferRequest<SavedHotel[]>(`${API_URL}/trips/${encodeURIComponent(tripId)}/hotels`, 'GET')
+},
+
+async createSavedHotel(tripId: string, payload: CreateHotelPayload): Promise<SavedHotel> {
+  return savedOfferRequest<SavedHotel>(`${API_URL}/trips/${encodeURIComponent(tripId)}/hotels`, 'POST', payload)
+},
+
+async deleteSavedHotel(tripId: string, hotelId: string): Promise<void> {
+  return savedOfferRequest<void>(`${API_URL}/trips/${encodeURIComponent(tripId)}/hotels/${encodeURIComponent(hotelId)}`, 'DELETE')
+},
+
+async listDayPlaces(tripId: string, dayId: string): Promise<SavedPlace[]> {
+  return savedOfferRequest<SavedPlace[]>(
+    `${API_URL}/trips/${encodeURIComponent(tripId)}/days/${encodeURIComponent(dayId)}/places`, 'GET'
+  )
+},
+
+async createDayPlace(tripId: string, dayId: string, payload: CreatePlacePayload): Promise<SavedPlace> {
+  return savedOfferRequest<SavedPlace>(
+    `${API_URL}/trips/${encodeURIComponent(tripId)}/days/${encodeURIComponent(dayId)}/places`, 'POST', payload
+  )
+},
+
+async deleteDayPlace(tripId: string, dayId: string, placeId: string): Promise<void> {
+  return savedOfferRequest<void>(
+    `${API_URL}/trips/${encodeURIComponent(tripId)}/days/${encodeURIComponent(dayId)}/places/${encodeURIComponent(placeId)}`, 'DELETE'
+  )
+},
+
+// The current API cannot change trip_day_id via PATCH. Transfer creates the
+// target (and its cost, if present), then deletes the source. It compensates
+// by deleting the target when any intermediate step fails.
+// A future backend endpoint should make this a single atomic transaction.
+async moveDayPlace(
+  tripId: string,
+  fromDayId: string,
+  toDayId: string,
+  placeId: string,
+  payload: CreatePlacePayload,
+  attachedExpense?: { amount: string; note: string },
+): Promise<SavedPlace> {
+  const created = await this.createDayPlace(tripId, toDayId, payload)
+  try {
+    if (attachedExpense) await this.savePlaceExpense(tripId, created.id, attachedExpense.amount, attachedExpense.note)
+    await this.deleteDayPlace(tripId, fromDayId, placeId)
+  } catch (caught) {
+    try { await this.deleteDayPlace(tripId, toDayId, created.id) }
+    catch { /* A reload reconciles possible partial failures with the server. */ }
+    throw caught
+  }
+  return created
+},
+
+async listTripExpenses(tripId: string): Promise<ExpenseRecord[]> {
+  return savedOfferRequest<ExpenseRecord[]>(`${API_URL}/trips/${encodeURIComponent(tripId)}/expenses`, 'GET')
+},
+
+async createTripExpense(tripId: string, payload: CreateExpensePayload): Promise<ExpenseRecord> {
+  return savedOfferRequest<ExpenseRecord>(`${API_URL}/trips/${encodeURIComponent(tripId)}/expenses`, 'POST', payload)
+},
+
+async updateTripExpense(tripId: string, expenseId: string, payload: UpdateExpensePayload): Promise<ExpenseRecord> {
+  return savedOfferRequest<ExpenseRecord>(`${API_URL}/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`, 'PATCH', payload)
+},
+
+async deleteTripExpense(tripId: string, expenseId: string): Promise<void> {
+  return savedOfferRequest<void>(`${API_URL}/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`, 'DELETE')
+},
+
+async savePlaceExpense(tripId: string, placeId: string, amount: string, note: string): Promise<ExpenseRecord> {
+  return savedOfferRequest<ExpenseRecord>(`${API_URL}/trips/${encodeURIComponent(tripId)}/places/${encodeURIComponent(placeId)}/expense`, 'PUT', { amount, note })
+},
+
 async listTripDays(tripId: string): Promise<TripDayRecord[]> {
   const response = await authFetch(
     `${API_URL}/trips/${encodeURIComponent(tripId)}/days`

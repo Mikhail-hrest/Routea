@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
@@ -27,9 +27,12 @@ import {
   X,
   UserRound,
 } from 'lucide-react'
-import { FlightsView, HotelsView, TripWorkspace, type BookingState, defaultBooking } from './TripPlanner'
+import { FlightsView, HotelsView, TripWorkspace, type BookingState, type Flight, type HotelOption, type NearbyPlace, defaultBooking } from './TripPlanner'
 import { AdminPage, AuthPage, ProfilePage, SettingsPage, TripsPage, TripDetailsIntro } from './AccountPages'
-import { ApiError, frontendApi, type TripRecord, type UpdateTripPayload, type User } from './services/frontendApi'
+import { ApiError, frontendApi, type SavedFlight, type SavedHotel, type TripDayRecord, type TripRecord, type UpdateTripPayload, type User, type ExpenseRecord, type CreateExpensePayload, type UpdateExpensePayload } from './services/frontendApi'
+import { demoFlightPayload, demoHotelPayload, flightFromSaved, hotelFromSaved } from './offerAdapters'
+import { flattenSavedPlaces, sameCatalogPlace } from './placeAdapters'
+import { applyTripExpenses } from './budgetAdapters'
 import romeHotels from './assets/rome-hotels.png'
 import amalfiCoast from './assets/amalfi-coast.png'
 
@@ -86,6 +89,11 @@ const expenses = [
   { label: 'Развлечения', value: 12000, color: '#71956c', icon: Ticket },
 ]
 
+const EMPTY_EXPENSES: ExpenseRecord[] = []
+
+const activeFlightKey = (tripId: string) => `routea_active_flight_${tripId}`
+const activeHotelKey = (tripId: string) => `routea_active_hotel_${tripId}`
+
 const destinationOptions = [
   { city: 'Москва', country: 'Россия' },
   { city: 'Санкт-Петербург', country: 'Россия' },
@@ -131,6 +139,22 @@ function App() {
   const [detailPlanning, setDetailPlanning] = useState(false)
   const [tripsRefreshKey, setTripsRefreshKey] = useState(0)
   const [tripError, setTripError] = useState('')
+  const [savedFlights, setSavedFlights] = useState<SavedFlight[]>([])
+  const [savedHotels, setSavedHotels] = useState<SavedHotel[]>([])
+  const [offersLoading, setOffersLoading] = useState(false)
+  const [offersError, setOffersError] = useState('')
+  const [offerBusy, setOfferBusy] = useState(false)
+  const [routeDays, setRouteDays] = useState<TripDayRecord[]>([])
+  const [routeLoading, setRouteLoading] = useState(false)
+  const [routeError, setRouteError] = useState('')
+  const [routeBusy, setRouteBusy] = useState(false)
+  const [savedExpenses, setSavedExpenses] = useState<ExpenseRecord[]>([])
+  const [expensesTripId, setExpensesTripId] = useState<string | null>(null)
+  const [expensesLoading, setExpensesLoading] = useState(false)
+  const [expensesError, setExpensesError] = useState('')
+  const [expenseBusy, setExpenseBusy] = useState(false)
+  const activeTripIdRef = useRef<string | null>(null)
+  useEffect(() => { activeTripIdRef.current = selectedTrip?.id ?? null }, [selectedTrip?.id])
 
   const spent = useMemo(() => expenses.reduce((sum, item) => sum + item.value, 0), [])
   const budget = 180000
@@ -185,13 +209,384 @@ function App() {
       frontendApi.getTrip(tripId).then((trip) => {
         setSelectedTrip(trip)
         setDetailPlanning(false)
-        setBooking((current) => ({ ...current, tripName: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget }))
+        setBooking((current) => ({ ...current, tripName: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget, currency: trip.currency, flight: null, hotel: null, places: [], otherExpenses: 0 }))
       }).catch((caught) => {
         notify(caught instanceof Error ? caught.message : 'Не удалось открыть поездку.')
         navigate('/trips', { replace: true })
       })
     }
   }, [location.pathname, navigate, selectedTrip?.id, user])
+
+  // Re-fetch by trip id: the choice must survive a reload and never bleed into another trip.
+  useEffect(() => {
+    if (!selectedTrip?.id || !user) {
+      setSavedFlights([])
+      setSavedHotels([])
+      setOffersError('')
+      setOffersLoading(false)
+      return
+    }
+
+    let cancelled = false
+    const tripId = selectedTrip.id
+    setSavedFlights([])
+    setSavedHotels([])
+    setOffersError('')
+    setOffersLoading(true)
+    setBooking((current) => ({ ...current, flight: null, hotel: null }))
+
+    Promise.all([frontendApi.listSavedFlights(tripId), frontendApi.listSavedHotels(tripId)])
+      .then(([flights, hotels]) => {
+        if (cancelled) return
+        setSavedFlights(flights)
+        setSavedHotels(hotels)
+        const preferredFlightId = sessionStorage.getItem(activeFlightKey(tripId))
+        const preferredHotelId = sessionStorage.getItem(activeHotelKey(tripId))
+        const preferredFlight = flights.find((item) => item.id === preferredFlightId) ?? flights[0]
+        const preferredHotel = hotels.find((item) => item.id === preferredHotelId) ?? hotels[0]
+        if (preferredFlight) sessionStorage.setItem(activeFlightKey(tripId), preferredFlight.id)
+        else sessionStorage.removeItem(activeFlightKey(tripId))
+        if (preferredHotel) sessionStorage.setItem(activeHotelKey(tripId), preferredHotel.id)
+        else sessionStorage.removeItem(activeHotelKey(tripId))
+        setBooking((current) => ({
+          ...current,
+          flight: preferredFlight ? flightFromSaved(preferredFlight) : null,
+          hotel: preferredHotel ? hotelFromSaved(preferredHotel) : null,
+        }))
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) setOffersError(caught instanceof Error ? caught.message : 'Не удалось загрузить сохранённые предложения.')
+      })
+      .finally(() => { if (!cancelled) setOffersLoading(false) })
+
+    return () => { cancelled = true }
+  }, [selectedTrip?.id, user?.id])
+
+  // Route places are loaded by trip id independently of which screen is open.
+  // The actual records live in PostgreSQL, never in sessionStorage.
+  useEffect(() => {
+    if (!selectedTrip?.id || !user) {
+      setRouteDays([])
+      setRouteLoading(false)
+      setRouteError('')
+      setBooking((current) => ({ ...current, places: [] }))
+      return
+    }
+
+    const tripId = selectedTrip.id
+    let cancelled = false
+    setRouteLoading(true)
+    setRouteError('')
+    setRouteDays([])
+    setBooking((current) => ({ ...current, places: [] }))
+
+    async function loadRoute() {
+      const days = [...await frontendApi.listTripDays(tripId)].sort((a, b) => a.day_date.localeCompare(b.day_date))
+      const rows = await Promise.all(days.map((day) => frontendApi.listDayPlaces(tripId, day.id)))
+      if (cancelled || activeTripIdRef.current !== tripId) return
+      setRouteDays(days)
+      setBooking((current) => ({ ...current, places: flattenSavedPlaces(days, rows) }))
+    }
+
+    void loadRoute()
+      .catch((caught: unknown) => {
+        if (!cancelled) setRouteError(caught instanceof Error ? caught.message : 'Не удалось загрузить маршрут.')
+      })
+      .finally(() => { if (!cancelled) setRouteLoading(false) })
+
+    return () => { cancelled = true }
+  }, [selectedTrip?.id, selectedTrip?.startDate, selectedTrip?.endDate, user?.id])
+
+  // All non-offer expenses are fetched from PostgreSQL, per selected trip.
+  useEffect(() => {
+    if (!selectedTrip?.id || !user) {
+      setExpensesTripId(null)
+      setSavedExpenses([])
+      setExpensesLoading(false)
+      setExpensesError('')
+      return
+    }
+    let cancelled = false
+    const tripId = selectedTrip.id
+    setExpensesTripId(tripId)
+    setSavedExpenses([])
+    setExpensesLoading(true)
+    setExpensesError('')
+    void frontendApi.listTripExpenses(tripId)
+      .then((items) => {
+        if (!cancelled && activeTripIdRef.current === tripId) setSavedExpenses(items)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setExpensesError(error instanceof Error ? error.message : 'Не удалось загрузить расходы.')
+      })
+      .finally(() => { if (!cancelled) setExpensesLoading(false) })
+    return () => { cancelled = true }
+  }, [selectedTrip?.id, user?.id])
+
+  const refreshExpenses = async (tripId: string) => {
+    const items = await frontendApi.listTripExpenses(tripId)
+    if (activeTripIdRef.current === tripId) setSavedExpenses(items)
+  }
+
+  const onCreateExpense = async (payload: CreateExpensePayload): Promise<void> => {
+    if (!selectedTrip || expenseBusy) return
+    const tripId = selectedTrip.id
+    setExpenseBusy(true)
+    setExpensesError('')
+    try {
+      const created = await frontendApi.createTripExpense(tripId, payload)
+      if (activeTripIdRef.current === tripId) {
+        setSavedExpenses((prev) => [created, ...prev])
+        notify('Расход сохранён в PostgreSQL.')
+      }
+    } catch (error) {
+      if (activeTripIdRef.current === tripId) setExpensesError(error instanceof Error ? error.message : 'Не удалось сохранить расход.')
+      throw error
+    } finally { setExpenseBusy(false) }
+  }
+
+  const onUpdateExpense = async (expenseId: string, payload: UpdateExpensePayload): Promise<void> => {
+    if (!selectedTrip || expenseBusy) return
+    const tripId = selectedTrip.id
+    setExpenseBusy(true)
+    setExpensesError('')
+    try {
+      const saved = await frontendApi.updateTripExpense(tripId, expenseId, payload)
+      if (activeTripIdRef.current === tripId) setSavedExpenses((prev) => prev.map((item) => item.id === saved.id ? saved : item))
+    } catch (error) {
+      if (activeTripIdRef.current === tripId) setExpensesError(error instanceof Error ? error.message : 'Не удалось изменить расход.')
+      throw error
+    } finally { setExpenseBusy(false) }
+  }
+
+  const onDeleteExpense = async (expenseId: string): Promise<void> => {
+    if (!selectedTrip || expenseBusy) return
+    const tripId = selectedTrip.id
+    setExpenseBusy(true)
+    setExpensesError('')
+    try {
+      await frontendApi.deleteTripExpense(tripId, expenseId)
+      if (activeTripIdRef.current === tripId) setSavedExpenses((prev) => prev.filter((item) => item.id !== expenseId))
+    } catch (error) {
+      if (activeTripIdRef.current === tripId) setExpensesError(error instanceof Error ? error.message : 'Не удалось удалить расход.')
+      throw error
+    } finally { setExpenseBusy(false) }
+  }
+
+  const onSavePlaceExpense = async (placeId: string, amount: number, note: string): Promise<void> => {
+    if (!selectedTrip || expenseBusy) return
+    const tripId = selectedTrip.id
+    setExpenseBusy(true)
+    setExpensesError('')
+    try {
+      const saved = await frontendApi.savePlaceExpense(tripId, placeId, amount.toFixed(2), note)
+      if (activeTripIdRef.current === tripId) setSavedExpenses((prev) => [saved, ...prev.filter((item) => item.place_id !== placeId)])
+    } catch (error) {
+      if (activeTripIdRef.current === tripId) setExpensesError(error instanceof Error ? error.message : 'Не удалось сохранить стоимость места.')
+      throw error
+    } finally { setExpenseBusy(false) }
+  }
+
+  const budgetRecords = expensesTripId === selectedTrip?.id ? savedExpenses : EMPTY_EXPENSES
+  const bookingWithExpenses = useMemo<BookingState>(
+    () => applyTripExpenses(booking, budgetRecords), [booking, budgetRecords]
+  )
+
+  const onTogglePlace = async (place: NearbyPlace) => {
+    if (!selectedTrip || routeBusy || routeLoading) return
+    const tripId = selectedTrip.id
+    if (!routeDays.length) { setRouteError('Дни поездки ещё не созданы.'); return }
+    const existing = booking.places.find((item) => sameCatalogPlace(item, place))
+    setRouteBusy(true)
+    setRouteError('')
+    try {
+      if (existing?.savedId && existing.dayId) {
+        await frontendApi.deleteDayPlace(tripId, existing.dayId, existing.savedId)
+        if (activeTripIdRef.current !== tripId) return
+        setBooking((current) => ({ ...current, places: current.places.filter((item) => item.savedId !== existing.savedId) }))
+        setSavedExpenses((prev) => prev.filter((item) => item.place_id !== existing.savedId))
+        notify(`${existing.title} удалено из маршрута.`)
+      } else {
+        const day = routeDays[0]
+        const created = await frontendApi.createDayPlace(tripId, day.id, {
+          name: place.title,
+          address: place.address ?? null,
+          note: place.note ?? null,
+        })
+        if (activeTripIdRef.current !== tripId) return
+        const saved = { ...place, savedId: created.id, dayId: created.trip_day_id, day: 1 }
+        setBooking((current) => ({ ...current, places: [...current.places, saved] }))
+        notify(`${place.title} сохранено в день 1.`)
+      }
+    } catch (caught) {
+      if (activeTripIdRef.current === tripId) setRouteError(caught instanceof Error ? caught.message : 'Не удалось изменить маршрут.')
+    } finally { setRouteBusy(false) }
+  }
+
+  // Existing backend API has no "move place" operation, so transfer by
+  // creating it in the target day and then deleting the source. If the second
+  // request fails, compensate by removing the new copy. No optimistic updates.
+  const onMovePlaceToDay = async (place: NearbyPlace, targetDay: number) => {
+    if (!selectedTrip || routeBusy || routeLoading || !place.savedId || !place.dayId) return
+    const tripId = selectedTrip.id
+    const target = routeDays[targetDay - 1]
+    if (!target || target.id === place.dayId) return
+    setRouteBusy(true)
+    setRouteError('')
+    try {
+      const attachedExpense = savedExpenses.find((expense) => expense.place_id === place.savedId)
+      const created = await frontendApi.moveDayPlace(
+        tripId, place.dayId, target.id, place.savedId,
+        { name: place.title, address: place.address ?? null, note: place.note ?? null },
+        attachedExpense ? {
+          amount: attachedExpense.amount,
+          note: attachedExpense.description.startsWith('Посещение: ') ? '' : attachedExpense.description,
+        } : undefined,
+      )
+      if (activeTripIdRef.current !== tripId) return
+      const transferred = created
+      setBooking((current) => ({
+        ...current,
+        places: current.places.map((item) => item.savedId === place.savedId
+          ? { ...item, savedId: transferred.id, id: transferred.id, dayId: target.id, day: targetDay }
+          : item),
+      }))
+      await refreshExpenses(tripId)
+      notify(`${place.title} перенесено в день ${targetDay}.`)
+    } catch (caught) {
+      if (activeTripIdRef.current === tripId) setRouteError('Не удалось перенести место. Обновите страницу для сверки с PostgreSQL. ' + (caught instanceof Error ? caught.message : ''))
+    } finally { setRouteBusy(false) }
+  }
+
+  const onSaveFlight = async (flight: Flight) => {
+    if (!selectedTrip) { notify('Сначала создайте или откройте поездку.'); return }
+    if (offerBusy || offersLoading) return
+    const demoId = `demo-flight-${flight.id}`
+    const existing = savedFlights.find((item) => item.provider === 'demo' && item.provider_offer_id === demoId)
+    if (existing) {
+      sessionStorage.setItem(activeFlightKey(selectedTrip.id), existing.id)
+      setBooking((current) => ({ ...current, flight: flightFromSaved(existing) }))
+      return
+    }
+    setOfferBusy(true)
+    setOffersError('')
+    try {
+      const saved = await frontendApi.createSavedFlight(selectedTrip.id, demoFlightPayload(flight, selectedTrip, booking.origin))
+      if (activeTripIdRef.current !== saved.trip_id) return
+      setSavedFlights((current) => [saved, ...current])
+      sessionStorage.setItem(activeFlightKey(saved.trip_id), saved.id)
+      setBooking((current) => ({ ...current, flight: flightFromSaved(saved) }))
+      notify('Авиабилет сохранён в PostgreSQL.')
+    } catch (caught) {
+      if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось сохранить авиабилет.')
+    } finally { setOfferBusy(false) }
+  }
+
+  const onSaveHotel = async (hotel: HotelOption) => {
+    if (!selectedTrip) { notify('Сначала создайте или откройте поездку.'); return }
+    if (offerBusy || offersLoading) return
+    const demoId = `demo-hotel-${hotel.id}`
+    const existing = savedHotels.find((item) => item.provider === 'demo' && item.provider_offer_id === demoId)
+    if (existing) {
+      sessionStorage.setItem(activeHotelKey(selectedTrip.id), existing.id)
+      setBooking((current) => ({ ...current, hotel: hotelFromSaved(existing) }))
+      return
+    }
+    setOfferBusy(true)
+    setOffersError('')
+    try {
+      const saved = await frontendApi.createSavedHotel(selectedTrip.id, demoHotelPayload(hotel, selectedTrip))
+      if (activeTripIdRef.current !== saved.trip_id) return
+      setSavedHotels((current) => [saved, ...current])
+      sessionStorage.setItem(activeHotelKey(saved.trip_id), saved.id)
+      setBooking((current) => ({ ...current, hotel: hotelFromSaved(saved) }))
+      notify('Отель сохранён в PostgreSQL.')
+    } catch (caught) {
+      if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось сохранить отель.')
+    } finally { setOfferBusy(false) }
+  }
+
+  const onDeleteFlight = async (flightId: string) => {
+    if (!selectedTrip || offerBusy) return
+    setOfferBusy(true)
+    setOffersError('')
+    try {
+      await frontendApi.deleteSavedFlight(selectedTrip.id, flightId)
+      if (activeTripIdRef.current !== selectedTrip.id) return
+      const remaining = savedFlights.filter((item) => item.id !== flightId)
+      if (sessionStorage.getItem(activeFlightKey(selectedTrip.id)) === flightId) {
+        if (remaining[0]) sessionStorage.setItem(activeFlightKey(selectedTrip.id), remaining[0].id)
+        else sessionStorage.removeItem(activeFlightKey(selectedTrip.id))
+      }
+      setSavedFlights(remaining)
+      setBooking((current) => ({
+        ...current,
+        flight: current.flight?.savedId === flightId ? (remaining[0] ? flightFromSaved(remaining[0]) : null) : current.flight,
+      }))
+      notify('Авиабилет удалён из поездки.')
+    } catch (caught) {
+      if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось удалить авиабилет.')
+    } finally { setOfferBusy(false) }
+  }
+
+  const onDeleteHotel = async (hotelId: string) => {
+    if (!selectedTrip || offerBusy) return
+    setOfferBusy(true)
+    setOffersError('')
+    try {
+      await frontendApi.deleteSavedHotel(selectedTrip.id, hotelId)
+      if (activeTripIdRef.current !== selectedTrip.id) return
+      const remaining = savedHotels.filter((item) => item.id !== hotelId)
+      if (sessionStorage.getItem(activeHotelKey(selectedTrip.id)) === hotelId) {
+        if (remaining[0]) sessionStorage.setItem(activeHotelKey(selectedTrip.id), remaining[0].id)
+        else sessionStorage.removeItem(activeHotelKey(selectedTrip.id))
+      }
+      setSavedHotels(remaining)
+      setBooking((current) => ({
+        ...current,
+        hotel: current.hotel?.savedId === hotelId ? (remaining[0] ? hotelFromSaved(remaining[0]) : null) : current.hotel,
+      }))
+      notify('Отель удалён из поездки.')
+    } catch (caught) {
+      if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось удалить отель.')
+    } finally { setOfferBusy(false) }
+  }
+
+  // /flights and /hotels have no trip id in their route. Restore the last
+  // active trip after F5, then fetch its offers from PostgreSQL normally.
+  useEffect(() => {
+    if (!user || selectedTrip) return
+    if (!['/flights', '/hotels', '/places', '/budget'].includes(location.pathname)) return
+    const id = sessionStorage.getItem('routea_active_trip_id')
+    if (!id) return
+    let cancelled = false
+    frontendApi.getTrip(id)
+      .then((trip) => {
+        if (cancelled) return
+        setSelectedTrip(trip)
+        setBooking((current) => ({
+          ...current,
+          tripName: trip.name,
+          destination: trip.destination,
+          startDate: trip.startDate,
+          endDate: trip.endDate,
+          budget: trip.budget,
+          currency: trip.currency,
+          flight: null,
+          hotel: null,
+          places: [],
+          otherExpenses: 0,
+        }))
+      })
+      .catch(() => {
+        if (!cancelled) sessionStorage.removeItem('routea_active_trip_id')
+      })
+    return () => { cancelled = true }
+  }, [user?.id, selectedTrip?.id, location.pathname])
+
+  useEffect(() => {
+    if (selectedTrip?.id) sessionStorage.setItem('routea_active_trip_id', selectedTrip.id)
+  }, [selectedTrip?.id])
 
   const routeForNav: Record<NavKey, string> = {
     overview: '/', trips: '/trips', flights: '/flights', hotels: '/hotels', places: '/places', budget: '/budget', profile: '/profile', settings: '/settings', admin: '/admin',
@@ -210,7 +605,7 @@ function App() {
       const trip = await frontendApi.createTrip({ name: tripName, destination: booking.destination, startDate: booking.startDate, endDate: booking.endDate, budget: booking.budget })
       setModalOpen(false)
       setSelectedTrip(trip)
-      setBooking((current) => ({ ...current, tripName: trip.name }))
+      setBooking((current) => ({ ...current, tripName: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget, currency: trip.currency, flight: null, hotel: null, places: [], otherExpenses: 0 }))
       setTripsRefreshKey((value) => value + 1)
       setTripName('')
       navigateTo('flights')
@@ -221,9 +616,24 @@ function App() {
   }
 
   const openTrip = (trip: TripRecord) => {
+    const sameTrip = selectedTrip?.id === trip.id
     setSelectedTrip(trip)
     setDetailPlanning(false)
-    setBooking((current) => ({ ...current, tripName: trip.name, destination: trip.destination, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget }))
+    // Do not discard already loaded offers when reopening the same trip.
+    // Changing the trip id triggers the effect which reloads its own offers.
+    setBooking((current) => ({
+      ...current,
+      tripName: trip.name,
+      destination: trip.destination,
+      startDate: trip.startDate,
+      endDate: trip.endDate,
+      budget: trip.budget,
+      currency: trip.currency,
+      flight: sameTrip ? current.flight : null,
+      hotel: sameTrip ? current.hotel : null,
+      places: sameTrip ? current.places : [],
+      otherExpenses: sameTrip ? current.otherExpenses : 0,
+    }))
     navigate(`/trips/${trip.id}`)
   }
 
@@ -231,7 +641,7 @@ function App() {
     if (!selectedTrip) throw new Error('Сначала откройте поездку.')
     const updatedTrip = await frontendApi.updateTrip(selectedTrip.id, payload)
     setSelectedTrip(updatedTrip)
-    setBooking((current) => ({ ...current, tripName: updatedTrip.name, destination: updatedTrip.destination, startDate: updatedTrip.startDate, endDate: updatedTrip.endDate, budget: updatedTrip.budget }))
+    setBooking((current) => ({ ...current, tripName: updatedTrip.name, destination: updatedTrip.destination, startDate: updatedTrip.startDate, endDate: updatedTrip.endDate, budget: updatedTrip.budget, currency: updatedTrip.currency }))
     setTripsRefreshKey((value) => value + 1)
     notify('Изменения поездки сохранены.')
     return updatedTrip
@@ -310,14 +720,14 @@ function App() {
             <ProfilePage user={user} onLogout={logout} />
           ) : activeNav === 'trips' ? (
             location.pathname.match(/^\/trips\/[^/]+$/) && selectedTrip ? (
-              detailPlanning ? <TripWorkspace booking={booking} setBooking={setBooking} tripId={selectedTrip?.id} initialSection="trips" onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} /> : <TripDetailsIntro trip={selectedTrip} booking={booking} onBack={() => navigateTo('trips')} onContinue={() => setDetailPlanning(true)} onUpdate={updateTrip} />
+              detailPlanning ? <TripWorkspace booking={bookingWithExpenses} setBooking={setBooking} tripDays={routeDays} routeLoading={routeLoading} routeError={routeError} routeBusy={routeBusy} onTogglePlace={onTogglePlace} onMovePlaceToDay={onMovePlaceToDay} tripId={selectedTrip?.id} savedExpenses={budgetRecords} expensesLoading={expensesLoading} expensesError={expensesError} expenseBusy={expenseBusy} onSavePlaceExpense={onSavePlaceExpense} onCreateExpense={onCreateExpense} onUpdateExpense={onUpdateExpense} onDeleteExpense={onDeleteExpense} initialSection="trips" onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} /> : <TripDetailsIntro trip={selectedTrip} booking={bookingWithExpenses} offersLoading={offersLoading || routeLoading || expensesLoading} offersError={[offersError, routeError, expensesError].filter(Boolean).join(' · ')} onBack={() => navigateTo('trips')} onContinue={() => setDetailPlanning(true)} onUpdate={updateTrip} />
             ) : <TripsPage refreshKey={tripsRefreshKey} onCreate={() => { setTripError(''); setModalOpen(true) }} onOpen={openTrip} />
           ) : activeNav === 'flights' ? (
-            <FlightsView booking={booking} setBooking={setBooking} onContinue={() => navigateTo('hotels')} notify={notify} />
+            <FlightsView booking={booking} setBooking={setBooking} onContinue={() => navigateTo('hotels')} notify={notify} tripId={selectedTrip?.id} savedFlights={savedFlights} offersLoading={offersLoading} offersError={offersError} offerBusy={offerBusy} onSaveFlight={onSaveFlight} onSelectSavedFlight={(flight) => { if (selectedTrip) sessionStorage.setItem(activeFlightKey(selectedTrip.id), flight.id); setBooking((current) => ({ ...current, flight: flightFromSaved(flight) })) }} onDeleteSavedFlight={onDeleteFlight} />
           ) : activeNav === 'hotels' ? (
-            <HotelsView booking={booking} setBooking={setBooking} onBack={() => navigateTo('flights')} onContinue={() => { setDetailPlanning(true); selectedTrip ? navigate(`/trips/${selectedTrip.id}`) : navigateTo('trips') }} notify={notify} />
+            <HotelsView booking={booking} setBooking={setBooking} onBack={() => navigateTo('flights')} onContinue={() => { setDetailPlanning(true); selectedTrip ? navigate(`/trips/${selectedTrip.id}`) : navigateTo('trips') }} notify={notify} tripId={selectedTrip?.id} savedHotels={savedHotels} offersLoading={offersLoading} offersError={offersError} offerBusy={offerBusy} onSaveHotel={onSaveHotel} onSelectSavedHotel={(hotel) => { if (selectedTrip) sessionStorage.setItem(activeHotelKey(selectedTrip.id), hotel.id); setBooking((current) => ({ ...current, hotel: hotelFromSaved(hotel) })) }} onDeleteSavedHotel={onDeleteHotel} />
           ) : (
-            <TripWorkspace booking={booking} setBooking={setBooking} tripId={selectedTrip?.id} initialSection={activeNav} onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} />
+            <TripWorkspace booking={bookingWithExpenses} setBooking={setBooking} tripDays={routeDays} routeLoading={routeLoading} routeError={routeError} routeBusy={routeBusy} onTogglePlace={onTogglePlace} onMovePlaceToDay={onMovePlaceToDay} tripId={selectedTrip?.id} savedExpenses={budgetRecords} expensesLoading={expensesLoading} expensesError={expensesError} expenseBusy={expenseBusy} onSavePlaceExpense={onSavePlaceExpense} onCreateExpense={onCreateExpense} onUpdateExpense={onUpdateExpense} onDeleteExpense={onDeleteExpense} initialSection={activeNav} onFindFlights={() => navigateTo('flights')} onFindHotels={() => navigateTo('hotels')} notify={notify} />
           )}
         </div>
       </main>

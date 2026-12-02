@@ -58,6 +58,7 @@ class TripServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
         self.service = TripService(self.db)
+        self.service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
         self.service.repository = SimpleNamespace(
             get_for_user=AsyncMock(),
             delete=AsyncMock(),

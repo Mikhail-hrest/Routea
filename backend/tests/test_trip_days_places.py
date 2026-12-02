@@ -185,6 +185,7 @@ class ExistingTripDateChangeTests(unittest.IsolatedAsyncioTestCase):
     async def test_cannot_shrink_trip_when_days_contain_places(self):
         db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
         service = TripService(db)
+        service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
         service.repository = SimpleNamespace(get_for_user=AsyncMock(return_value=SimpleNamespace(
             start_date=date(2027, 6, 1), end_date=date(2027, 6, 7)
         )))
