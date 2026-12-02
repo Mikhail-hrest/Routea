@@ -41,3 +41,31 @@ class PlaceNotFoundError(Exception):
 
 class PlaceOrderConflictError(Exception):
     pass
+
+
+class SavedFlightNotFoundError(Exception):
+    pass
+
+
+class SavedHotelNotFoundError(Exception):
+    pass
+
+
+class InvalidFlightTimesError(Exception):
+    pass
+
+
+class InvalidHotelStayError(Exception):
+    pass
+
+
+class SavedHotelsOutsideTripRangeError(Exception):
+    pass
+
+
+class ExpenseNotFoundError(Exception):
+    pass
+
+
+class InvalidExpenseDateError(Exception):
+    pass

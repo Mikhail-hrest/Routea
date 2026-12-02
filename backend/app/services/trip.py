@@ -5,11 +5,15 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import InvalidTripDatesError, TripDaysOutsideRangeError, TripNotFoundError
+from app.core.exceptions import (
+    InvalidTripDatesError, TripDaysOutsideRangeError, TripNotFoundError,
+    SavedHotelsOutsideTripRangeError,
+)
 from app.models.trip import Trip
 from app.models.trip_day import TripDay
 from app.repositories.trip import TripRepository
 from app.repositories.trip_day import TripDayRepository
+from app.repositories.trip_hotel import TripHotelRepository
 from app.schemas.trip import TripCreate, TripUpdate
 
 
@@ -26,6 +30,7 @@ class TripService:
         self.db = db
         self.repository = TripRepository(db)
         self.days = TripDayRepository(db)
+        self.hotels = TripHotelRepository(db)
 
     async def create(self, user_id: UUID, data: TripCreate) -> Trip:
         trip = Trip(user_id=user_id, **data.model_dump())
@@ -57,6 +62,8 @@ class TripService:
             raise InvalidTripDatesError()
 
         if "start_date" in changes or "end_date" in changes:
+            if await self.hotels.any_outside_range(trip_id, start_date, end_date):
+                raise SavedHotelsOutsideTripRangeError()
             existing = await self.days.list_for_trip(trip_id)
             by_date = {day.day_date: day for day in existing}
             dates = set(dates_inclusive(start_date, end_date))

@@ -23,7 +23,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 def unauthorized_exception()->HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED
                          , detail="Необходима авторизация"
-                         , headers={"WWW-Authentificate":"Bearer"})
+                         , headers={"WWW-Authenticate":"Bearer"})
 
 async def get_current_user(credentials:Annotated[HTTPAuthorizationCredentials | None
                                         , Depends(bearer_scheme)], 

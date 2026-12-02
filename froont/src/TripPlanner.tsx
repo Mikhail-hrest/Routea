@@ -26,10 +26,16 @@ import {
   WalletCards,
 } from 'lucide-react'
 import hotelSheet from './assets/rome-hotels.png'
-import { frontendApi, type TripDayRecord } from './services/frontendApi'
+import type { TripDayRecord, SavedFlight, SavedHotel, ExpenseRecord, CreateExpensePayload, UpdateExpensePayload } from './services/frontendApi'
+import { enrichSavedPlace, sameCatalogPlace } from './placeAdapters'
+import { ManualExpensesPanel, PlaceExpenseEditor } from './BudgetExpenses'
+import { tripBudgetTotals } from './budgetAdapters'
+import { formatOfferPrice, stayNights } from './offerAdapters'
 
 export type Flight = {
-  id: number
+  id: number | string
+  savedId?: string
+  currency?: string
   airline: string
   logo: string
   departure: string
@@ -40,7 +46,9 @@ export type Flight = {
 }
 
 export type HotelOption = {
-  id: number
+  id: number | string
+  savedId?: string
+  currency?: string
   name: string
   rating: number
   reviews: number
@@ -53,13 +61,16 @@ export type HotelOption = {
 }
 
 export type NearbyPlace = {
-  id: number
+  id: number | string
+  savedId?: string
+  dayId?: string
   title: string
-  category: 'Достопримечательности' | 'Кафе' | 'Рестораны'
+  category: 'Достопримечательности' | 'Кафе' | 'Рестораны' | 'Сохранённое место'
   distance: string
   note: string
-  lat: number
-  lon: number
+  address?: string
+  lat?: number
+  lon?: number
   plannedCost?: number
   expenseNote?: string
   day?: number
@@ -72,6 +83,7 @@ export type BookingState = {
   startDate: string
   endDate: string
   budget: number
+  currency: string
   flight: Flight | null
   hotel: HotelOption | null
   places: NearbyPlace[]
@@ -85,10 +97,11 @@ export const defaultBooking: BookingState = {
   startDate: '2026-10-12',
   endDate: '2026-10-19',
   budget: 180000,
+  currency: 'RUB',
   flight: null,
   hotel: null,
   places: [],
-  otherExpenses: 22000,
+  otherExpenses: 0,
 }
 
 type SharedProps = {
@@ -185,22 +198,47 @@ function FlowHeader({ current, booking }: { current: number; booking: BookingSta
   )
 }
 
-export function FlightsView({ booking, setBooking, onContinue, notify }: SharedProps & { onContinue: () => void }) {
+type SavedFlightActions = {
+  tripId?: string
+  savedFlights: SavedFlight[]
+  offersLoading: boolean
+  offersError: string
+  offerBusy: boolean
+  onSaveFlight: (flight: Flight) => void
+  onSelectSavedFlight: (flight: SavedFlight) => void
+  onDeleteSavedFlight: (flightId: string) => void
+  onContinue: () => void
+}
+
+type SavedHotelActions = {
+  tripId?: string
+  savedHotels: SavedHotel[]
+  offersLoading: boolean
+  offersError: string
+  offerBusy: boolean
+  onSaveHotel: (hotel: HotelOption) => void
+  onSelectSavedHotel: (hotel: SavedHotel) => void
+  onDeleteSavedHotel: (hotelId: string) => void
+  onBack: () => void
+  onContinue: () => void
+}
+
+export function FlightsView({ booking, setBooking, onContinue, notify, tripId, savedFlights, offersLoading, offersError, offerBusy, onSaveFlight, onSelectSavedFlight, onDeleteSavedFlight }: SharedProps & SavedFlightActions) {
   const [searched, setSearched] = useState(true)
   const [sort, setSort] = useState<'recommended' | 'price' | 'departure'>('recommended')
-  const visibleFlights = [...flights].sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'departure' ? a.departure.localeCompare(b.departure) : a.id - b.id)
+  const visibleFlights = [...flights].sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'departure' ? a.departure.localeCompare(b.departure) : Number(a.id) - Number(b.id))
   return (
     <>
       <FlowHeader current={1} booking={booking} />
       <section className="booking-search panel flight-search-panel">
-        <div className="section-title"><div><p className="eyebrow">Подберите удобный рейс</p><h3>Авиабилеты</h3></div><span className="powered-note">Цены демонстрационные</span></div>
+        <div className="section-title"><div><p className="eyebrow">Подберите удобный рейс</p><h3>Авиабилеты</h3></div><span className="powered-note">Демо-предложения · реальные рейсы не ищем</span></div>
         <div className="flight-form">
           <label><span>Откуда</span><div><Navigation size={16} /><input value={booking.origin} onChange={(e) => setBooking({ ...booking, origin: e.target.value })} /></div></label>
           <button className="swap-button" aria-label="Поменять города местами" onClick={() => setBooking({ ...booking, origin: booking.destination, destination: booking.origin })}>⇄</button>
           <label><span>Куда</span><div><MapPin size={16} /><input value={booking.destination} onChange={(e) => setBooking({ ...booking, destination: e.target.value })} /></div></label>
           <label><span>Вылет</span><div><CalendarDays size={16} /><input type="date" value={booking.startDate} onChange={(e) => setBooking({ ...booking, startDate: e.target.value })} /></div></label>
           <label><span>Обратно</span><div><CalendarDays size={16} /><input type="date" value={booking.endDate} onChange={(e) => setBooking({ ...booking, endDate: e.target.value })} /></div></label>
-          <button className="primary-action" onClick={() => { setSearched(true); notify('Найдено 3 подходящих рейса') }}><Search size={17} />Найти</button>
+          <button className="primary-action" onClick={() => { setSearched(true); notify('Показаны 3 демонстрационных рейса') }}><Search size={17} />Найти</button>
         </div>
       </section>
 
@@ -208,35 +246,49 @@ export function FlightsView({ booking, setBooking, onContinue, notify }: SharedP
         <div className="results-heading"><div><p className="eyebrow">НАЙДЕННЫЕ ВАРИАНТЫ</p><h3>{booking.origin} → {booking.destination}</h3></div><label className="flight-sort">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">Рекомендуемые</option><option value="price">Сначала дешевле</option><option value="departure">По времени вылета</option></select></label></div>
         <div className="flight-list">
           {visibleFlights.map((flight, index) => {
-            const selected = booking.flight?.id === flight.id
+            const savedDemo = savedFlights.find((item) => item.provider === 'demo' && item.provider_offer_id === `demo-flight-${flight.id}`)
+            const selected = Boolean(savedDemo && booking.flight?.savedId === savedDemo.id)
             return <article className={`flight-card ${selected ? 'selected' : ''}`} key={flight.id}>
               {index === 0 && <span className="best-badge">Оптимальный</span>}
               <div className="airline"><i>{flight.logo}</i><div><strong>{flight.airline}</strong><span>Эконом · багаж включён</span></div></div>
               <div className="flight-time"><div><strong>{flight.departure}</strong><span>{booking.origin}</span></div><div className="flight-line"><small>{flight.duration}</small><b><Plane size={14} /></b><small>{flight.stops}</small></div><div><strong>{flight.arrival}</strong><span>{booking.destination.split(',')[0]}</span></div></div>
-              <div className="flight-price"><small>за 1 пассажира</small><strong>{flight.price.toLocaleString('ru-RU')} ₽</strong><div><button onClick={() => { setBooking({ ...booking, flight }); notify(`Рейс ${flight.airline} добавлен в поездку`) }}>{selected ? <><Check size={15} />Выбрано</> : 'Выбрать'}</button><a href="https://www.aviasales.ru/" target="_blank" rel="noreferrer">Купить <ExternalLink size={12} /></a></div></div>
+              <div className="flight-price"><small>демо · за 1 пассажира</small><strong>{formatOfferPrice(flight.price, 'RUB')}</strong><div><button type="button" disabled={offerBusy || offersLoading} onClick={() => onSaveFlight(flight)}>{selected ? <><Check size={15} />Сохранено</> : savedDemo ? 'Использовать' : 'Сохранить в поездку'}</button></div></div>
             </article>
           })}
         </div>
-        <div className="flow-actions"><button className="secondary-action" onClick={() => notify('Вернуться к созданию можно через «Новая поездка»')}><ArrowLeft size={17} />Назад</button><button className="primary-action" disabled={!booking.flight} onClick={onContinue}>Продолжить к отелям <ArrowRight size={17} /></button></div>
+        <section className="saved-offers panel" aria-label="Сохранённые авиабилеты">
+          <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые авиабилеты</h3></div><span>{savedFlights.length} шт.</span></div>
+          {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить рейс.</p>}
+          {offersLoading && <p className="saved-offer-hint">Загружаем авиабилеты из базы…</p>}
+          {offersError && <p className="form-message error" role="alert">{offersError}</p>}
+          {!offersLoading && tripId && savedFlights.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых рейсов.</p>}
+          <div className="saved-offer-items">
+            {savedFlights.map((saved) => <div className="saved-offer-item" key={saved.id}>
+              <div><strong>{saved.airline}{saved.flight_number ? ` · ${saved.flight_number}` : ''}</strong><span>{saved.origin} → {saved.destination} · {new Date(saved.departure_at).toISOString().slice(0, 16).replace('T', ' ')} UTC</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
+              <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.flight?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedFlight(saved)}>{booking.flight?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedFlight(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
+            </div>)}
+          </div>
+        </section>
+        <div className="flow-actions"><button className="secondary-action" onClick={() => notify('Вернуться к созданию можно через «Новая поездка»')}><ArrowLeft size={17} />Назад</button><button className="primary-action" disabled={!booking.flight || offersLoading} onClick={onContinue}>Продолжить к отелям <ArrowRight size={17} /></button></div>
       </section>}
     </>
   )
 }
 
-export function HotelsView({ booking, setBooking, onBack, onContinue, notify }: SharedProps & { onBack: () => void; onContinue: () => void }) {
+export function HotelsView({ booking, onBack, onContinue, tripId, savedHotels, offersLoading, offersError, offerBusy, onSaveHotel, onSelectSavedHotel, onDeleteSavedHotel }: SharedProps & SavedHotelActions) {
   const [sort, setSort] = useState<'recommended' | 'price' | 'rating'>('recommended')
   const [district, setDistrict] = useState('Все районы')
   const [amenity, setAmenity] = useState('Любые удобства')
-  const nights = Math.max(1, Math.round((new Date(`${booking.endDate}T12:00:00`).getTime() - new Date(`${booking.startDate}T12:00:00`).getTime()) / 86400000))
+  const nights = stayNights(booking.startDate, booking.endDate)
   const visibleHotels = hotels
     .filter((hotel) => district === 'Все районы' || hotel.district === district)
     .filter((hotel) => amenity === 'Любые удобства' || hotel.amenities.includes(amenity))
-    .sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'rating' ? b.rating - a.rating : a.id - b.id)
+    .sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'rating' ? b.rating - a.rating : Number(a.id) - Number(b.id))
   return (
     <>
       <FlowHeader current={2} booking={booking} />
       <section className="results-section hotel-section">
-        <div className="results-heading"><div><p className="eyebrow">ПОДБЕРИТЕ МЕСТО ДЛЯ ОТДЫХА</p><h3>Отели в {booking.destination.split(',')[0]}</h3><span className="hotel-stay-dates">{formatDate(booking.startDate)} — {formatDate(booking.endDate)} · {nights} ночей</span></div></div>
+        <div className="results-heading"><div><p className="eyebrow">ПОДБЕРИТЕ МЕСТО ДЛЯ ОТДЫХА</p><h3>Демонстрационные отели Рима</h3><span className="hotel-stay-dates">{formatDate(booking.startDate)} — {formatDate(booking.endDate)} · {nights} ночей</span></div></div>
         <div className="hotel-filters">
           <label className="hotel-filter featured-filter">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">Рекомендуемые</option><option value="price">Сначала дешевле</option><option value="rating">По рейтингу</option></select></label>
           <label className="hotel-filter">Район<select value={district} onChange={(event) => setDistrict(event.target.value)}><option>Все районы</option><option>Центр</option><option>Навона</option><option>Монти</option></select></label>
@@ -244,23 +296,55 @@ export function HotelsView({ booking, setBooking, onBack, onContinue, notify }: 
         </div>
         <div className="hotel-grid">
           {visibleHotels.map((hotel) => {
-            const selected = booking.hotel?.id === hotel.id
+            const savedDemo = savedHotels.find((item) => item.provider === 'demo' && item.provider_offer_id === `demo-hotel-${hotel.id}`)
+            const selected = Boolean(savedDemo && booking.hotel?.savedId === savedDemo.id)
             return <article className={`hotel-card ${selected ? 'selected' : ''}`} key={hotel.id}>
               <div className={`hotel-photo photo-${hotel.imagePosition}`} style={{ backgroundImage: `url(${hotelSheet})` }} aria-label={`Фотография отеля ${hotel.name}`} />
               <div className="hotel-body"><div className="hotel-title-line"><div><h4>{hotel.name}</h4><div className="hotel-stars" aria-label={`Рейтинг ${hotel.rating} из 5`}>{Array.from({ length: 5 }, (_, index) => <Star key={index} size={13} fill={index < Math.round(hotel.rating) ? 'currentColor' : 'none'} />)}</div></div><span className="hotel-score">{hotel.rating.toFixed(1)}</span></div><p className="hotel-reviews">Превосходно · {hotel.reviews} отзывов</p><p className="hotel-address"><MapPin size={14} />{hotel.address}</p><p className="hotel-description">Уютный отель с удобным расположением для прогулок по историческому центру.</p><div className="hotel-amenities">{hotel.amenities.map((item) => <span key={item}>{item}</span>)}</div></div>
-              <div className="hotel-price"><div><strong>{hotel.price.toLocaleString('ru-RU')} ₽</strong><span>за ночь · всего {hotel.total.toLocaleString('ru-RU')} ₽</span></div><button onClick={() => { setBooking({ ...booking, hotel }); notify(`${hotel.name} добавлен в поездку`) }}>{selected ? <><Check size={14} />Выбран</> : 'Выбрать отель'}</button><a href="https://www.booking.com/" target="_blank" rel="noreferrer" aria-label={`Забронировать ${hotel.name}`}><ExternalLink size={15} /></a></div>
+              <div className="hotel-price"><div><strong>{formatOfferPrice(hotel.price, 'RUB')}</strong><span>за ночь · всего {formatOfferPrice(hotel.price * nights, 'RUB')} (демо)</span></div><button type="button" disabled={offerBusy || offersLoading} onClick={() => onSaveHotel(hotel)}>{selected ? <><Check size={14} />Сохранено</> : savedDemo ? 'Использовать' : 'Сохранить отель'}</button></div>
             </article>
           })}
         </div>
-        <p className="external-disclaimer">Routea не осуществляет бронирование. Финальная стоимость и условия уточняются на сайте партнёра.</p>
-        <div className="flow-actions"><button className="secondary-action" onClick={onBack}><ArrowLeft size={17} />К билетам</button><button className="primary-action" disabled={!booking.hotel} onClick={onContinue}>К карте и маршруту <ArrowRight size={17} /></button></div>
+        <p className="external-disclaimer">Это демонстрационные отели Рима, а не реальные варианты для выбранного города. Routea не осуществляет бронирование. Цена за всю поездку рассчитана условно.</p>
+        <section className="saved-offers panel" aria-label="Сохранённые отели">
+          <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые отели</h3></div><span>{savedHotels.length} шт.</span></div>
+          {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить отель.</p>}
+          {offersLoading && <p className="saved-offer-hint">Загружаем отели из базы…</p>}
+          {offersError && <p className="form-message error" role="alert">{offersError}</p>}
+          {!offersLoading && tripId && savedHotels.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых отелей.</p>}
+          <div className="saved-offer-items">
+            {savedHotels.map((saved) => <div className="saved-offer-item" key={saved.id}>
+              <div><strong>{saved.name}</strong><span>{saved.address || 'Адрес не указан'} · {saved.check_in} — {saved.check_out}</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
+              <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.hotel?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedHotel(saved)}>{booking.hotel?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedHotel(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
+            </div>)}
+          </div>
+        </section>
+        <div className="flow-actions"><button className="secondary-action" onClick={onBack}><ArrowLeft size={17} />К билетам</button><button className="primary-action" disabled={!booking.hotel || offersLoading} onClick={onContinue}>К карте и маршруту <ArrowRight size={17} /></button></div>
       </section>
     </>
   )
 }
 
-export function TripWorkspace({ booking, setBooking, initialSection, onFindFlights, onFindHotels, notify, tripId }: SharedProps & { initialSection: string; onFindFlights: () => void; onFindHotels: () => void; tripId?: string }) {
-  const [activeMarker, setActiveMarker] = useState<number | 'hotel'>(booking.hotel ? 'hotel' : 1)
+type RouteActions = {
+  tripDays: TripDayRecord[]
+  routeLoading: boolean
+  routeError: string
+  routeBusy: boolean
+  onTogglePlace: (place: NearbyPlace) => Promise<void>
+  onMovePlaceToDay: (place: NearbyPlace, day: number) => Promise<void>
+  tripId?: string
+  savedExpenses: ExpenseRecord[]
+  expensesLoading: boolean
+  expensesError: string
+  expenseBusy: boolean
+  onSavePlaceExpense: (placeId: string, amount: number, note: string) => Promise<void>
+  onCreateExpense: (payload: CreateExpensePayload) => Promise<void>
+  onUpdateExpense: (expenseId: string, payload: UpdateExpensePayload) => Promise<void>
+  onDeleteExpense: (expenseId: string) => Promise<void>
+}
+
+export function TripWorkspace({ booking, setBooking, initialSection, onFindFlights, onFindHotels, notify, tripDays, routeLoading, routeError, routeBusy, onTogglePlace, onMovePlaceToDay, tripId, savedExpenses, expensesLoading, expensesError, expenseBusy, onSavePlaceExpense, onCreateExpense, onUpdateExpense, onDeleteExpense }: SharedProps & RouteActions & { initialSection: string; onFindFlights: () => void; onFindHotels: () => void }) {
+  const [activeMarker, setActiveMarker] = useState<number | string | 'hotel'>(booking.hotel ? 'hotel' : 1)
   const [category, setCategory] = useState<'Все' | NearbyPlace['category']>('Все')
   const [workspaceTab, setWorkspaceTab] = useState(initialSection === 'budget' ? 'budget' : 'map')
   const [mapCenter, setMapCenter] = useState<Coordinates>([41.8986, 12.4769])
@@ -269,20 +353,14 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
   const [nearbyPlaces, setNearbyPlaces] = useState<NearbyPlace[]>(nearby)
   const [placesLoading, setPlacesLoading] = useState(false)
   const [placesError, setPlacesError] = useState('')
-  const [tripDays, setTripDays] = useState<TripDayRecord[]>([])
-  const [daysLoading, setDaysLoading] = useState(false)
-  const [daysError, setDaysError] = useState('')
-  const [draggingPlaceId, setDraggingPlaceId] = useState<number | null>(null)
+  const [draggingPlaceId, setDraggingPlaceId] = useState<string | null>(null)
   const [dropTargetDay, setDropTargetDay] = useState<number | null>(null)
-  const selectedPlace = typeof activeMarker === 'number' ? nearbyPlaces.find((place) => place.id === activeMarker) : null
-  const flightCost = booking.flight?.price ?? 0
-  const hotelCost = booking.hotel?.total ?? 0
-  const placeExpenses = booking.places.reduce((sum, place) => sum + (place.plannedCost ?? 0), 0)
-  const planned = flightCost + hotelCost + booking.otherExpenses + placeExpenses
-  const remaining = booking.budget - planned
+  const selectedPlace = activeMarker !== 'hotel' ? nearbyPlaces.find((place) => place.id === activeMarker) : null
+  const { route: placeExpenses, planned, remaining, hasUnconvertedOffers } = tripBudgetTotals(booking)
+  const displayedPlaces = useMemo(() => booking.places.map((place) => enrichSavedPlace(place, nearbyPlaces)), [booking.places, nearbyPlaces])
   const filtered = category === 'Все' ? nearbyPlaces : nearbyPlaces.filter((place) => place.category === category)
-  const routePoints: Coordinates[] = booking.hotel && booking.places.length > 0
-    ? [hotelCoordinates ?? mapCenter, ...booking.places.map((place) => [place.lat, place.lon] as Coordinates)]
+  const routePoints: Coordinates[] = booking.hotel
+    ? [hotelCoordinates ?? mapCenter, ...displayedPlaces.filter((place) => place.lat !== undefined && place.lon !== undefined).map((place) => [place.lat!, place.lon!] as Coordinates)]
     : []
 
   useEffect(() => {
@@ -339,12 +417,13 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
             title,
             category: kind,
             distance: formatDistance(meters),
+            address: [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(', ') || undefined,
             note: tags.description ?? tags.cuisine ?? tags.historic ?? tags.tourism ?? 'Место отмечено на OpenStreetMap.',
             lat: latValue,
             lon: lonValue,
           })
         }
-        const places = [...unique.values()].sort((a, b) => distanceInMeters(center, [a.lat, a.lon]) - distanceInMeters(center, [b.lat, b.lon]))
+        const places = [...unique.values()].sort((a, b) => distanceInMeters(center, [a.lat!, a.lon!]) - distanceInMeters(center, [b.lat!, b.lon!]))
         setNearbyPlaces(places)
         if (!booking.hotel) setActiveMarker(places[0]?.id ?? 1)
       } catch (error) {
@@ -359,73 +438,18 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [searchCenter, hotelCoordinates, booking.hotel?.id])
 
-  useEffect(() => {
-    if (!tripId) {
-      setTripDays([])
-      setDaysLoading(false)
-      setDaysError('Сначала откройте сохранённую поездку.')
-      return
-    }
-
-    let cancelled = false
-
-    setDaysLoading(true)
-    setDaysError('')
-
-    frontendApi.listTripDays(tripId)
-      .then((days) => {
-        if (cancelled) return
-
-        setTripDays(
-          [...days].sort((a, b) =>
-            a.day_date.localeCompare(b.day_date)
-          )
-        )
-      })
-      .catch((error) => {
-        if (cancelled) return
-
-        setTripDays([])
-        setDaysError(
-          error instanceof Error
-            ? error.message
-            : 'Не удалось загрузить дни поездки.'
-        )
-      })
-      .finally(() => {
-        if (!cancelled) setDaysLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [tripId])
-
-  const addPlace = (place: NearbyPlace, day = 1) => {
-    if (booking.places.some((item) => item.id === place.id)) {
-      setBooking({ ...booking, places: booking.places.filter((item) => item.id !== place.id) })
-      notify(`${place.title} удалено из маршрута`)
-      return
-    }
-    setBooking({ ...booking, places: [...booking.places, { ...place, day }] })
-    notify(`${place.title} добавлено в день ${day}`)
+  const addPlace = (place: NearbyPlace) => {
+    if (routeBusy || routeLoading) return
+    void onTogglePlace(place)
   }
 
-  const movePlaceToDay = (placeId: number, day: number) => {
-    const place = booking.places.find((item) => item.id === placeId)
-    if (!place || place.day === day) {
-      setDraggingPlaceId(null)
-      setDropTargetDay(null)
-      return
-    }
-
-    setBooking((current) => ({
-      ...current,
-      places: current.places.map((item) => item.id === placeId ? { ...item, day } : item),
-    }))
-    notify(`${place.title} перенесено в день ${day}`)
+  const movePlaceToDay = (placeId: string, day: number) => {
     setDraggingPlaceId(null)
     setDropTargetDay(null)
+    if (routeBusy || routeLoading) return
+    const place = booking.places.find((item) => item.savedId === placeId)
+    if (!place || place.day === day) return
+    void onMovePlaceToDay(place, day)
   }
 
   const groupedPlaces = useMemo(
@@ -436,12 +460,12 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
         day,
         dayId: tripDay.id,
         dayDate: tripDay.day_date,
-        items: booking.places.filter(
+        items: displayedPlaces.filter(
           (place) => place.day === day
         ),
       }
     }),
-    [tripDays, booking.places]
+    [tripDays, displayedPlaces]
   )
 
   return (
@@ -450,6 +474,8 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
       <div className="workspace-tabs"><button className={workspaceTab === 'map' ? 'active' : ''} onClick={() => setWorkspaceTab('map')}><MapPin size={17} />Карта и места</button><button className={workspaceTab === 'route' ? 'active' : ''} onClick={() => setWorkspaceTab('route')}><Navigation size={17} />Маршрут по дням</button><button className={workspaceTab === 'budget' ? 'active' : ''} onClick={() => setWorkspaceTab('budget')}><WalletCards size={17} />Бюджет</button></div>
 
       {workspaceTab === 'map' && <>
+        {routeLoading && <p className="route-draft-notice" role="status">Загружаем сохранённые места из PostgreSQL…</p>}
+        {routeError && <p className="map-load-error" role="alert">{routeError}</p>}
         {!booking.hotel && <div className="setup-alert"><Hotel /><div><strong>Сначала выберите отель</strong><span>Он станет центром карты, а мы покажем интересные места поблизости.</span></div><button onClick={onFindHotels}>Выбрать отель</button></div>}
         <div className="map-explorer-layout">
         <section className="city-map panel">
@@ -464,25 +490,25 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
                 <Popup><strong>{booking.hotel.name}</strong><br />Выбранный отель · точка старта маршрута</Popup>
               </Marker>}
               {nearbyPlaces.map((place) => {
-                const isSelected = booking.places.some((item) => item.id === place.id)
-                return <Marker key={place.id} position={[place.lat, place.lon]} icon={mapPinIcon('place', isSelected)} eventHandlers={{ click: () => setActiveMarker(place.id) }}>
-                  <Popup><div className="osm-popup"><small>{place.category} · {place.distance} от отеля</small><strong>{place.title}</strong><p>{place.note}</p><button onClick={() => addPlace(place)}>{isSelected ? 'Удалить из маршрута' : 'Добавить в маршрут'}</button></div></Popup>
+                const isSelected = booking.places.some((item) => sameCatalogPlace(item, place))
+                return <Marker key={place.id} position={[place.lat!, place.lon!]} icon={mapPinIcon('place', isSelected)} eventHandlers={{ click: () => setActiveMarker(place.id) }}>
+                  <Popup><div className="osm-popup"><small>{place.category} · {place.distance} от отеля</small><strong>{place.title}</strong><p>{place.note}</p><button disabled={routeBusy || routeLoading || !tripDays.length} onClick={() => addPlace(place)}>{isSelected ? 'Удалить из маршрута' : 'Добавить в маршрут'}</button></div></Popup>
                 </Marker>
               })}
             </MapContainer>
             <div className="map-info-card">
-              {activeMarker === 'hotel' && booking.hotel ? <><span className="map-info-icon hotel"><BedDouble /></span><div><small>Выбранный отель</small><strong>{booking.hotel.name}</strong><p>{booking.hotel.address}</p></div></> : selectedPlace ? <><span className="map-info-icon"><MapPin /></span><div><small>{selectedPlace.category} · {selectedPlace.distance} от отеля</small><strong>{selectedPlace.title}</strong><p>{selectedPlace.note}</p><button onClick={() => addPlace(selectedPlace)}>{booking.places.some((item) => item.id === selectedPlace.id) ? 'Удалить из маршрута' : 'Добавить в маршрут'} {booking.places.some((item) => item.id === selectedPlace.id) ? <Check size={13} /> : <Plus size={13} />}</button></div></> : null}
+              {activeMarker === 'hotel' && booking.hotel ? <><span className="map-info-icon hotel"><BedDouble /></span><div><small>Выбранный отель</small><strong>{booking.hotel.name}</strong><p>{booking.hotel.address}</p></div></> : selectedPlace ? <><span className="map-info-icon"><MapPin /></span><div><small>{selectedPlace.category} · {selectedPlace.distance} от отеля</small><strong>{selectedPlace.title}</strong><p>{selectedPlace.note}</p><button disabled={routeBusy || routeLoading || !tripDays.length} onClick={() => addPlace(selectedPlace)}>{booking.places.some((item) => sameCatalogPlace(item, selectedPlace)) ? 'Удалить из маршрута' : 'Добавить в маршрут'} {booking.places.some((item) => sameCatalogPlace(item, selectedPlace)) ? <Check size={13} /> : <Plus size={13} />}</button></div></> : null}
             </div>
           </div>
         </section>
 
         <section className="nearby-section">
           <div className="results-heading"><div><p className="eyebrow">Исследуйте район</p><h3>Рядом с отелем</h3></div><span>{placesLoading ? 'Ищем места на карте…' : `Найдено ${nearbyPlaces.length} мест в радиусе 2,5 км`}</span></div>
-          {placesError && <p className="map-load-error">{placesError}. Проверьте подключение к интернету и попробуйте снова.</p>}
+          {placesError && <p className="map-load-error">{placesError}. Проверьте подключение к интернету и попробуйте снова. Сохранённые места доступны в разделе «Маршрут по дням».</p>}
           <div className="category-tabs">{(['Все', 'Достопримечательности', 'Кафе', 'Рестораны'] as const).map((item) => <button className={category === item ? 'active' : ''} onClick={() => setCategory(item)} key={item}>{item}</button>)}</div>
           <div className="nearby-grid">{filtered.map((place) => {
-            const added = booking.places.some((item) => item.id === place.id)
-            return <article key={place.id}><span className={`nearby-icon category-${place.category === 'Кафе' ? 'cafe' : place.category === 'Рестораны' ? 'food' : 'sight'}`}>{place.category === 'Кафе' ? <Coffee /> : place.category === 'Рестораны' ? <Utensils /> : <Landmark />}</span><div><small>{place.category}</small><h4>{place.title}</h4><p><Navigation size={12} />{place.distance} от отеля</p></div><button className={added ? 'added' : ''} aria-label={added ? `Удалить ${place.title} из маршрута` : `Добавить ${place.title} в маршрут`} title={added ? 'Удалить из маршрута' : 'Добавить в маршрут'} onClick={() => addPlace(place)}>{added ? <Check /> : <Plus />}</button></article>
+            const added = booking.places.some((item) => sameCatalogPlace(item, place))
+            return <article key={place.id}><span className={`nearby-icon category-${place.category === 'Кафе' ? 'cafe' : place.category === 'Рестораны' ? 'food' : 'sight'}`}>{place.category === 'Кафе' ? <Coffee /> : place.category === 'Рестораны' ? <Utensils /> : <Landmark />}</span><div><small>{place.category}</small><h4>{place.title}</h4><p><Navigation size={12} />{place.distance} от отеля</p></div><button className={added ? 'added' : ''} aria-label={added ? `Удалить ${place.title} из маршрута` : `Добавить ${place.title} в маршрут`} title={added ? 'Удалить из маршрута' : 'Добавить в маршрут'} disabled={routeBusy || routeLoading || !tripDays.length} onClick={() => addPlace(place)}>{added ? <Check /> : <Plus />}</button></article>
           })}</div>
           <div className="flow-actions"><button className="secondary-action" onClick={onFindHotels}><ArrowLeft size={17} />К отелям</button><button className="primary-action" onClick={() => setWorkspaceTab('route')}>Составить маршрут <ArrowRight size={17} /></button></div>
         </section>
@@ -491,19 +517,22 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
 
       {workspaceTab === 'route' && <section className="route-builder panel">
         <div className="results-heading"><div><p className="eyebrow">План поездки</p><h3>Распределите места по дням</h3></div><span>{booking.places.length} мест добавлено</span></div>
-        {daysLoading && <p>Загружаем дни поездки…</p>}
-        {daysError && <p role="alert">{daysError}</p>}
+        {routeLoading && <p>Загружаем маршрут из PostgreSQL…</p>}
+        {routeError && <p role="alert">{routeError}</p>}
+        {routeBusy && <p role="status">Сохраняем изменения маршрута…</p>}
+        {!routeLoading && !routeError && tripDays.length === 0 && <p>Сначала откройте сохранённую поездку.</p>}
         <div className="route-days"> {groupedPlaces.map(({ day, dayDate, items }) => {
           const dayExpenses = items.reduce((sum, place) => sum + (place.plannedCost ?? 0), 0)
           return <article key={day}>
             <header>
               <span>{String(day).padStart(2, '0')}</span>
               <div><strong>День {day}</strong><small>{formatDate(dayDate)}</small></div>
-              <b>{items.length} мест · {dayExpenses.toLocaleString('ru-RU')} ₽</b>
+              <b>{items.length} мест · {formatOfferPrice(dayExpenses, booking.currency)}</b>
             </header>
             <div
               className={`route-day-body ${dropTargetDay === day ? 'drag-over' : ''} ${draggingPlaceId !== null ? 'drop-ready' : ''}`}
               onDragOver={(event) => {
+                if (routeBusy || routeLoading) return
                 event.preventDefault()
                 if (draggingPlaceId !== null) setDropTargetDay(day)
               }}
@@ -513,47 +542,48 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
               }}
               onDrop={(event) => {
                 event.preventDefault()
-                const placeId = Number(event.dataTransfer.getData('text/plain')) || draggingPlaceId
-                if (placeId !== null) movePlaceToDay(placeId, day)
+                const placeId = event.dataTransfer.getData('text/plain') || draggingPlaceId
+                if (placeId) movePlaceToDay(placeId, day)
               }}
             >
               {day === 1 && booking.hotel && <div className="route-place hotel"><BedDouble /><div><strong>{booking.hotel.name}</strong><span>Ваш отель · точка старта</span></div></div>}
-              {items.map((place) => <div className={`route-place ${draggingPlaceId === place.id ? 'is-dragging' : ''}`} key={place.id}>
+              {items.map((place) => <div className={`route-place ${draggingPlaceId === place.savedId ? 'is-dragging' : ''}`} key={place.id}>
                 <button
                   type="button"
                   className="place-drag-handle"
-                  draggable
+                  draggable={!routeBusy && !routeLoading && Boolean(place.savedId)}
                   aria-label={`Перетащить ${place.title} в другой день`}
                   title="Перетащите в карточку другого дня"
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = 'move'
-                    event.dataTransfer.setData('text/plain', String(place.id))
-                    setDraggingPlaceId(place.id)
+                    if (!place.savedId || routeBusy || routeLoading) { event.preventDefault(); return }
+                    event.dataTransfer.setData('text/plain', place.savedId)
+                    setDraggingPlaceId(place.savedId)
                   }}
                   onDragEnd={() => { setDraggingPlaceId(null); setDropTargetDay(null) }}
                 ><GripVertical size={15} /><MapPin size={13} /></button>
                 <div className="route-place-details">
                   <strong>{place.title}</strong><span>{place.category} · {place.distance}</span>
-                  <div className="place-expense-fields">
-                    <label><span>Планируемые расходы</span><div className="place-cost-input"><input type="number" min="0" step="100" value={place.plannedCost ?? ''} placeholder="0" aria-label={`Расходы на ${place.title}`} onChange={(event) => {
-                      const value = event.target.value
-                      setBooking({ ...booking, places: booking.places.map((item) => item.id === place.id ? { ...item, plannedCost: value === '' ? undefined : Math.max(0, Number(value)) } : item) })
-                    }} /><b>₽</b></div></label>
-                    <label><span>Заметка</span><input type="text" value={place.expenseNote ?? ''} placeholder="Например: обед на двоих" aria-label={`Заметка к ${place.title}`} onChange={(event) => setBooking({ ...booking, places: booking.places.map((item) => item.id === place.id ? { ...item, expenseNote: event.target.value } : item) })} /></label>
-                  </div>
+                  {place.savedId && <PlaceExpenseEditor key={place.savedId} placeId={place.savedId} title={place.title} amount={place.plannedCost ?? 0} note={place.expenseNote ?? ''} expenseId={savedExpenses.find((item) => item.place_id === place.savedId)?.id} currency={booking.currency} busy={expenseBusy || expensesLoading || routeBusy} onSave={onSavePlaceExpense} onDelete={onDeleteExpense} />}
                 </div>
               </div>)}
               {items.length === 0 && !(day === 1 && booking.hotel) && <button onClick={() => setWorkspaceTab('map')}><Plus />Добавить место</button>}
             </div>
           </article>
         })}</div>
+        <p className="route-draft-notice">Места, суммы и заметки к расходам сохраняются в PostgreSQL. После изменения суммы нажмите «Сохранить сумму».</p>
         <div className="flow-actions"><button className="secondary-action" onClick={() => setWorkspaceTab('map')}><ArrowLeft size={17} />К карте</button><button className="primary-action" onClick={() => setWorkspaceTab('budget')}>Посмотреть бюджет <ArrowRight size={17} /></button></div>
       </section>}
 
       {workspaceTab === 'budget' && <section className="trip-budget-layout">
-        <div className="panel budget-summary-large"><p className="eyebrow">Финансы поездки</p><h3>Бюджет путешествия</h3><div className="budget-big-number"><small>Запланировано</small><strong>{planned.toLocaleString('ru-RU')} ₽</strong><span>из {booking.budget.toLocaleString('ru-RU')} ₽</span></div><div className="budget-progress"><i style={{ width: `${Math.min(100, planned / booking.budget * 100)}%` }} /></div><div className={`budget-remain ${remaining < 0 ? 'negative' : ''}`}><span>{remaining >= 0 ? 'Осталось' : 'Превышение бюджета'}</span><strong>{Math.abs(remaining).toLocaleString('ru-RU')} ₽</strong></div></div>
-        <div className="panel cost-breakdown"><div className="section-title"><div><p className="eyebrow">Структура расходов</p><h3>Запланировано</h3></div></div><div className="cost-list"><button onClick={onFindFlights}><span className="cost-icon flight"><Plane /></span><div><strong>Авиабилеты</strong><small>{booking.flight ? booking.flight.airline : 'Не выбраны'}</small></div><b>{flightCost ? `${flightCost.toLocaleString('ru-RU')} ₽` : 'Выбрать'} </b><ChevronRight /></button><button onClick={onFindHotels}><span className="cost-icon stay"><Building2 /></span><div><strong>Проживание</strong><small>{booking.hotel ? booking.hotel.name : 'Не выбрано'}</small></div><b>{hotelCost ? `${hotelCost.toLocaleString('ru-RU')} ₽` : 'Выбрать'}</b><ChevronRight /></button><div><span className="cost-icon places"><MapPin /></span><div><strong>Расходы по маршруту</strong><small>{booking.places.filter((place) => (place.plannedCost ?? 0) > 0).length} мест с указанной суммой</small></div><b>{placeExpenses.toLocaleString('ru-RU')} ₽</b></div><div><span className="cost-icon other"><Utensils /></span><div><strong>Прочие расходы</strong><small>Примерный план</small></div><b>{booking.otherExpenses.toLocaleString('ru-RU')} ₽</b></div></div></div>
-        <div className="completion-card"><span><Check /></span><div><strong>План поездки готов</strong><p>Билеты, отель, маршрут и бюджет собраны в одном месте.</p></div><button onClick={() => notify('Поездка сохранена в «Мои поездки»')}>Сохранить поездку</button></div>
+        {(routeLoading || expensesLoading) && <p className="route-draft-notice" role="status">Загружаем расходы из PostgreSQL…</p>}
+        {expensesError && <p className="map-load-error" role="alert">{expensesError}</p>}
+        {routeError && <p className="map-load-error" role="alert">{routeError}</p>}
+        {hasUnconvertedOffers && <p className="saved-currency-notice">Варианты в другой валюте не включены в бюджет {booking.currency}: курсы валют пока не подключены.</p>}
+        <div className="panel budget-summary-large"><p className="eyebrow">Финансы поездки</p><h3>Бюджет путешествия</h3><div className="budget-big-number"><small>Запланировано</small><strong>{formatOfferPrice(planned, booking.currency)}</strong><span>из {formatOfferPrice(booking.budget, booking.currency)}</span></div><div className="budget-progress"><i style={{ width: `${booking.budget > 0 ? Math.min(100, planned / booking.budget * 100) : 0}%` }} /></div><div className={`budget-remain ${remaining < 0 ? 'negative' : ''}`}><span>{remaining >= 0 ? 'Осталось' : 'Превышение бюджета'}</span><strong>{formatOfferPrice(Math.abs(remaining), booking.currency)}</strong></div></div>
+        <div className="panel cost-breakdown"><div className="section-title"><div><p className="eyebrow">Структура расходов</p><h3>Запланировано</h3></div></div><div className="cost-list"><button onClick={onFindFlights}><span className="cost-icon flight"><Plane /></span><div><strong>Авиабилеты</strong><small>{booking.flight ? booking.flight.airline : 'Не выбраны'}</small></div><b>{booking.flight ? formatOfferPrice(booking.flight.price, booking.flight.currency ?? 'RUB') : 'Выбрать'} </b><ChevronRight /></button><button onClick={onFindHotels}><span className="cost-icon stay"><Building2 /></span><div><strong>Проживание</strong><small>{booking.hotel ? booking.hotel.name : 'Не выбрано'}</small></div><b>{booking.hotel ? formatOfferPrice(booking.hotel.total, booking.hotel.currency ?? 'RUB') : 'Выбрать'}</b><ChevronRight /></button><div><span className="cost-icon places"><MapPin /></span><div><strong>Расходы по маршруту</strong><small>{booking.places.filter((place) => (place.plannedCost ?? 0) > 0).length} мест с указанной суммой</small></div><b>{formatOfferPrice(placeExpenses, booking.currency)}</b></div><div><span className="cost-icon other"><Utensils /></span><div><strong>Дополнительные расходы</strong><small>Сохранены в PostgreSQL</small></div><b>{formatOfferPrice(booking.otherExpenses, booking.currency)}</b></div></div></div>
+        <ManualExpensesPanel tripId={tripId} currency={booking.currency} expenses={savedExpenses} busy={expenseBusy || expensesLoading} onCreate={onCreateExpense} onUpdate={onUpdateExpense} onDelete={onDeleteExpense} />
+        <div className="completion-card"><span><Check /></span><div><strong>Маршрут сохранён</strong><p>Рейсы, отели, маршрут и расходы сохраняются в PostgreSQL. Для сумм по местам используйте кнопку сохранения.</p></div><button onClick={() => notify('Данные поездки и добавленные расходы сохраняются в PostgreSQL.')}>Готово</button></div>
       </section>}
     </>
   )

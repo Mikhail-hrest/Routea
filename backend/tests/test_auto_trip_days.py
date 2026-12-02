@@ -28,6 +28,7 @@ class TripAutoDayServiceTests(unittest.IsolatedAsyncioTestCase):
         self.uid, self.tid = uuid4(), uuid4()
         self.db = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock(), refresh=AsyncMock())
         self.service = TripService(self.db)
+        self.service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
         self.service.repository = SimpleNamespace(
             add=Mock(side_effect=lambda trip: setattr(trip, "id", self.tid)),
             get_for_user=AsyncMock(),
