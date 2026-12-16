@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import SecretStr
 
@@ -34,6 +35,10 @@ class Settings(BaseSettings):
     email_verification_ttl_min: int = 10
     email_verification_resend_interval_sec: int = 60
     email_verification_max_attempts: int = 5
+
+    # Flight search is MOCK by default and cannot use live Duffel tokens.
+    flight_search_mode: Literal["mock", "duffel_sandbox"] = "mock"
+    duffel_test_token: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=ENV_FILE

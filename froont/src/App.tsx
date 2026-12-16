@@ -29,8 +29,10 @@ import {
 } from 'lucide-react'
 import { FlightsView, HotelsView, TripWorkspace, type BookingState, type Flight, type HotelOption, type NearbyPlace, defaultBooking } from './TripPlanner'
 import { AdminPage, AuthPage, ProfilePage, SettingsPage, TripsPage, TripDetailsIntro } from './AccountPages'
-import { ApiError, frontendApi, type SavedFlight, type SavedHotel, type TripDayRecord, type TripRecord, type UpdateTripPayload, type User, type ExpenseRecord, type CreateExpensePayload, type UpdateExpensePayload } from './services/frontendApi'
-import { demoFlightPayload, demoHotelPayload, flightFromSaved, hotelFromSaved } from './offerAdapters'
+import { ApiError, frontendApi, type SavedFlight, type SavedHotel, type FlightSearchOffer, type HotelSearchOffer, type TripDayRecord, type TripRecord, type UpdateTripPayload, type User, type ExpenseRecord, type CreateExpensePayload, type UpdateExpensePayload } from './services/frontendApi'
+import { flightFromSaved, hotelFromSaved } from './offerAdapters'
+import { hotelSearchOfferToSavedPayload } from './hotelSearchAdapters'
+import { searchOfferToSavedPayload } from './flightSearchAdapters'
 import { flattenSavedPlaces, sameCatalogPlace } from './placeAdapters'
 import { applyTripExpenses } from './budgetAdapters'
 import romeHotels from './assets/rome-hotels.png'
@@ -458,35 +460,34 @@ function App() {
     } finally { setRouteBusy(false) }
   }
 
-  const onSaveFlight = async (flight: Flight) => {
+  const onSaveFlight = async (offer: FlightSearchOffer) => {
     if (!selectedTrip) { notify('Сначала создайте или откройте поездку.'); return }
     if (offerBusy || offersLoading) return
-    const demoId = `demo-flight-${flight.id}`
-    const existing = savedFlights.find((item) => item.provider === 'demo' && item.provider_offer_id === demoId)
+    const tripId = selectedTrip.id
+    const existing = savedFlights.find((item) => item.provider === offer.provider && item.provider_offer_id === offer.provider_offer_id)
     if (existing) {
-      sessionStorage.setItem(activeFlightKey(selectedTrip.id), existing.id)
+      sessionStorage.setItem(activeFlightKey(tripId), existing.id)
       setBooking((current) => ({ ...current, flight: flightFromSaved(existing) }))
       return
     }
     setOfferBusy(true)
     setOffersError('')
     try {
-      const saved = await frontendApi.createSavedFlight(selectedTrip.id, demoFlightPayload(flight, selectedTrip, booking.origin))
-      if (activeTripIdRef.current !== saved.trip_id) return
+      const saved = await frontendApi.createSavedFlight(tripId, searchOfferToSavedPayload(offer))
+      if (activeTripIdRef.current !== tripId) return
       setSavedFlights((current) => [saved, ...current])
-      sessionStorage.setItem(activeFlightKey(saved.trip_id), saved.id)
+      sessionStorage.setItem(activeFlightKey(tripId), saved.id)
       setBooking((current) => ({ ...current, flight: flightFromSaved(saved) }))
-      notify('Авиабилет сохранён в PostgreSQL.')
+      notify('Тестовый авиабилет сохранён в PostgreSQL.')
     } catch (caught) {
-      if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось сохранить авиабилет.')
+      if (activeTripIdRef.current === tripId) setOffersError(caught instanceof Error ? caught.message : 'Не удалось сохранить авиабилет.')
     } finally { setOfferBusy(false) }
   }
 
-  const onSaveHotel = async (hotel: HotelOption) => {
+  const onSaveHotel = async (hotel: HotelSearchOffer) => {
     if (!selectedTrip) { notify('Сначала создайте или откройте поездку.'); return }
     if (offerBusy || offersLoading) return
-    const demoId = `demo-hotel-${hotel.id}`
-    const existing = savedHotels.find((item) => item.provider === 'demo' && item.provider_offer_id === demoId)
+    const existing = savedHotels.find((item) => item.provider === hotel.provider && item.provider_offer_id === hotel.provider_offer_id)
     if (existing) {
       sessionStorage.setItem(activeHotelKey(selectedTrip.id), existing.id)
       setBooking((current) => ({ ...current, hotel: hotelFromSaved(existing) }))
@@ -495,12 +496,12 @@ function App() {
     setOfferBusy(true)
     setOffersError('')
     try {
-      const saved = await frontendApi.createSavedHotel(selectedTrip.id, demoHotelPayload(hotel, selectedTrip))
+      const saved = await frontendApi.createSavedHotel(selectedTrip.id, hotelSearchOfferToSavedPayload(hotel))
       if (activeTripIdRef.current !== saved.trip_id) return
       setSavedHotels((current) => [saved, ...current])
       sessionStorage.setItem(activeHotelKey(saved.trip_id), saved.id)
       setBooking((current) => ({ ...current, hotel: hotelFromSaved(saved) }))
-      notify('Отель сохранён в PostgreSQL.')
+      notify('Тестовый отель сохранён в PostgreSQL.')
     } catch (caught) {
       if (activeTripIdRef.current === selectedTrip.id) setOffersError(caught instanceof Error ? caught.message : 'Не удалось сохранить отель.')
     } finally { setOfferBusy(false) }

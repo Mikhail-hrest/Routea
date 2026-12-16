@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import L from 'leaflet'
 import { MapContainer, Marker, Polyline, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -25,12 +25,14 @@ import {
   Utensils,
   WalletCards,
 } from 'lucide-react'
-import hotelSheet from './assets/rome-hotels.png'
-import type { TripDayRecord, SavedFlight, SavedHotel, ExpenseRecord, CreateExpensePayload, UpdateExpensePayload } from './services/frontendApi'
+import type { TripDayRecord, SavedFlight, SavedHotel, ExpenseRecord, CreateExpensePayload, UpdateExpensePayload, FlightSearchOffer, FlightSearchParams, FlightSearchResult, HotelSearchOffer, HotelSearchParams, HotelSearchResult } from './services/frontendApi'
 import { enrichSavedPlace, sameCatalogPlace } from './placeAdapters'
 import { ManualExpensesPanel, PlaceExpenseEditor } from './BudgetExpenses'
 import { tripBudgetTotals } from './budgetAdapters'
 import { formatOfferPrice, stayNights } from './offerAdapters'
+import { flightDuration, initialDepartureDate, suggestAirport, utcClock, utcToday, validateFlightSearch } from './flightSearchAdapters'
+import { frontendApi } from './services/frontendApi'
+import { initialHotelDates, suggestedHotelCity, validateHotelSearch } from './hotelSearchAdapters'
 
 export type Flight = {
   id: number | string
@@ -109,18 +111,6 @@ type SharedProps = {
   setBooking: Dispatch<SetStateAction<BookingState>>
   notify: (message: string) => void
 }
-
-const flights: Flight[] = [
-  { id: 1, airline: 'Aero Roma', logo: 'AR', departure: '07:15', arrival: '10:20', duration: '4 ч 05 мин', price: 32800, stops: 'Прямой' },
-  { id: 2, airline: 'SkyWays', logo: 'SW', departure: '11:40', arrival: '16:25', duration: '5 ч 45 мин', price: 27400, stops: '1 пересадка' },
-  { id: 3, airline: 'Volare', logo: 'VO', departure: '18:10', arrival: '21:35', duration: '4 ч 25 мин', price: 35100, stops: 'Прямой' },
-]
-
-const hotels: HotelOption[] = [
-  { id: 1, name: 'Casa Verde Roma', rating: 4.9, reviews: 428, price: 8900, total: 62300, address: 'Via Margutta, 54 · Центр Рима', imagePosition: 'left', district: 'Центр', amenities: ['Wi-Fi', 'Завтрак', 'Фитнес'] },
-  { id: 2, name: 'Terrazza Aurelia', rating: 4.8, reviews: 316, price: 10200, total: 71400, address: 'Via Giulia, 18 · Навона', imagePosition: 'center', district: 'Навона', amenities: ['Wi-Fi', 'Завтрак', 'Терраса'] },
-  { id: 3, name: 'Palazzo Nuovo', rating: 4.7, reviews: 592, price: 7600, total: 53200, address: 'Via Cavour, 121 · Монти', imagePosition: 'right', district: 'Монти', amenities: ['Wi-Fi', 'Кондиционер', 'Завтрак'] },
-]
 
 const nearby: NearbyPlace[] = [
   { id: 1, title: 'Пантеон', category: 'Достопримечательности', distance: '450 м', note: 'Античный храм с крупнейшим неармированным куполом в мире.', lat: 41.8986, lon: 12.4769 },
@@ -204,7 +194,7 @@ type SavedFlightActions = {
   offersLoading: boolean
   offersError: string
   offerBusy: boolean
-  onSaveFlight: (flight: Flight) => void
+  onSaveFlight: (flight: FlightSearchOffer) => void
   onSelectSavedFlight: (flight: SavedFlight) => void
   onDeleteSavedFlight: (flightId: string) => void
   onContinue: () => void
@@ -216,111 +206,296 @@ type SavedHotelActions = {
   offersLoading: boolean
   offersError: string
   offerBusy: boolean
-  onSaveHotel: (hotel: HotelOption) => void
+  onSaveHotel: (hotel: HotelSearchOffer) => void
   onSelectSavedHotel: (hotel: SavedHotel) => void
   onDeleteSavedHotel: (hotelId: string) => void
   onBack: () => void
   onContinue: () => void
 }
 
-export function FlightsView({ booking, setBooking, onContinue, notify, tripId, savedFlights, offersLoading, offersError, offerBusy, onSaveFlight, onSelectSavedFlight, onDeleteSavedFlight }: SharedProps & SavedFlightActions) {
-  const [searched, setSearched] = useState(true)
+export function FlightsView({ booking, onContinue, notify, tripId, savedFlights, offersLoading, offersError, offerBusy, onSaveFlight, onSelectSavedFlight, onDeleteSavedFlight }: SharedProps & SavedFlightActions) {
+  const [origin, setOrigin] = useState(() => suggestAirport(booking.origin, 'SVO'))
+  const [destination, setDestination] = useState(() => suggestAirport(booking.destination, 'LED'))
+  const [departureDate, setDepartureDate] = useState(() => initialDepartureDate(booking.startDate))
+  const [passengers, setPassengers] = useState(1)
+  const [cabinClass, setCabinClass] = useState<FlightSearchParams['cabin_class']>('economy')
   const [sort, setSort] = useState<'recommended' | 'price' | 'departure'>('recommended')
-  const visibleFlights = [...flights].sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'departure' ? a.departure.localeCompare(b.departure) : Number(a.id) - Number(b.id))
+  const [searchResult, setSearchResult] = useState<FlightSearchResult | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const requestId = useRef(0)
+
+  // Search results are ephemeral and must not spill over into another trip.
+  useEffect(() => {
+    requestId.current += 1
+    setSearchResult(null)
+    setSearchError('')
+    setSearchLoading(false)
+    setOrigin(suggestAirport(booking.origin, 'SVO'))
+    setDestination(suggestAirport(booking.destination, 'LED'))
+    setDepartureDate(initialDepartureDate(booking.startDate))
+  }, [tripId, booking.origin, booking.destination, booking.startDate])
+
+  useEffect(() => () => { requestId.current += 1 }, [])
+
+  const invalidateSearch = () => {
+    requestId.current += 1
+    setSearchResult(null)
+    setSearchError('')
+    setSearchLoading(false)
+  }
+
+  const results = [...(searchResult?.offers ?? [])].sort((a, b) => {
+    if (sort === 'price') return Number(a.total_price) - Number(b.total_price)
+    if (sort === 'departure') return Date.parse(a.departure_at) - Date.parse(b.departure_at)
+    return 0
+  })
+
+  const runSearch = async () => {
+    if (searchLoading) return
+    let query: FlightSearchParams
+    try {
+      query = validateFlightSearch({
+        origin,
+        destination,
+        departure_date: departureDate,
+        passengers,
+        cabin_class: cabinClass,
+        max_results: 10,
+        mock_currency: booking.currency === 'EUR' || booking.currency === 'USD' ? booking.currency : 'RUB',
+      }, tripId ? booking.startDate : undefined, tripId ? booking.endDate : undefined)
+    } catch (caught) {
+      setSearchResult(null)
+      setSearchError(caught instanceof Error ? caught.message : 'Проверьте параметры поиска.')
+      return
+    }
+
+    const currentRequestId = ++requestId.current
+    setSearchLoading(true)
+    setSearchError('')
+    setSearchResult(null)
+    try {
+      const found = await frontendApi.searchFlights(query)
+      if (currentRequestId !== requestId.current) return
+      setSearchResult(found)
+      if (found.offers.length === 0) notify('По вашему запросу тестовых вариантов не найдено.')
+    } catch (caught) {
+      if (currentRequestId !== requestId.current) return
+      setSearchError(caught instanceof Error ? caught.message : 'Не удалось найти рейсы.')
+    } finally {
+      if (currentRequestId === requestId.current) setSearchLoading(false)
+    }
+  }
+
   return (
     <>
       <FlowHeader current={1} booking={booking} />
       <section className="booking-search panel flight-search-panel">
-        <div className="section-title"><div><p className="eyebrow">Подберите удобный рейс</p><h3>Авиабилеты</h3></div><span className="powered-note">Демо-предложения · реальные рейсы не ищем</span></div>
-        <div className="flight-form">
-          <label><span>Откуда</span><div><Navigation size={16} /><input value={booking.origin} onChange={(e) => setBooking({ ...booking, origin: e.target.value })} /></div></label>
-          <button className="swap-button" aria-label="Поменять города местами" onClick={() => setBooking({ ...booking, origin: booking.destination, destination: booking.origin })}>⇄</button>
-          <label><span>Куда</span><div><MapPin size={16} /><input value={booking.destination} onChange={(e) => setBooking({ ...booking, destination: e.target.value })} /></div></label>
-          <label><span>Вылет</span><div><CalendarDays size={16} /><input type="date" value={booking.startDate} onChange={(e) => setBooking({ ...booking, startDate: e.target.value })} /></div></label>
-          <label><span>Обратно</span><div><CalendarDays size={16} /><input type="date" value={booking.endDate} onChange={(e) => setBooking({ ...booking, endDate: e.target.value })} /></div></label>
-          <button className="primary-action" onClick={() => { setSearched(true); notify('Показаны 3 демонстрационных рейса') }}><Search size={17} />Найти</button>
+        <div className="section-title">
+          <div><p className="eyebrow">Поиск через FastAPI</p><h3>Авиабилеты</h3></div>
+          <span className="powered-note">MOCK / Duffel Sandbox · только тестовые данные</span>
         </div>
+        <div className="flight-form api-flight-form">
+          <label><span>Откуда (IATA)</span><div><Navigation size={16} /><input aria-label="Аэропорт отправления" maxLength={3} value={origin} onChange={(e) => { invalidateSearch(); setOrigin(e.target.value.toUpperCase()) }} placeholder="SVO" /></div></label>
+          <button type="button" className="swap-button" aria-label="Поменять аэропорты местами" onClick={() => { invalidateSearch(); setOrigin(destination); setDestination(origin) }}>⇄</button>
+          <label><span>Куда (IATA)</span><div><MapPin size={16} /><input aria-label="Аэропорт прибытия" maxLength={3} value={destination} onChange={(e) => { invalidateSearch(); setDestination(e.target.value.toUpperCase()) }} placeholder="LED" /></div></label>
+          <label><span>Дата вылета</span><div><CalendarDays size={16} /><input type="date" min={utcToday()} value={departureDate} onChange={(e) => { invalidateSearch(); setDepartureDate(e.target.value) }} /></div></label>
+          <label><span>Пассажиры</span><div><select aria-label="Количество пассажиров" value={passengers} onChange={(e) => { invalidateSearch(); setPassengers(Number(e.target.value)) }}>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</select></div></label>
+          <label><span>Класс</span><div><select aria-label="Класс обслуживания" value={cabinClass} onChange={(e) => { invalidateSearch(); setCabinClass(e.target.value as FlightSearchParams['cabin_class']) }}><option value="economy">Эконом</option><option value="premium_economy">Премиум</option><option value="business">Бизнес</option><option value="first">Первый</option></select></div></label>
+          <button type="button" className="primary-action" disabled={searchLoading} onClick={runSearch}><Search size={17} />{searchLoading ? 'Ищем…' : 'Найти'}</button>
+        </div>
+        <p className="flight-search-footnote">Поиск в одну сторону. Используй трёхбуквенные коды аэропортов: SVO — Москва, LED — Санкт-Петербург, GOJ — Нижний Новгород. Дата должна входить в период поездки.</p>
+        {searchError && <p className="form-message error" role="alert">{searchError}</p>}
       </section>
 
-      {searched && <section className="results-section flight-results-section">
-        <div className="results-heading"><div><p className="eyebrow">НАЙДЕННЫЕ ВАРИАНТЫ</p><h3>{booking.origin} → {booking.destination}</h3></div><label className="flight-sort">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">Рекомендуемые</option><option value="price">Сначала дешевле</option><option value="departure">По времени вылета</option></select></label></div>
-        <div className="flight-list">
-          {visibleFlights.map((flight, index) => {
-            const savedDemo = savedFlights.find((item) => item.provider === 'demo' && item.provider_offer_id === `demo-flight-${flight.id}`)
-            const selected = Boolean(savedDemo && booking.flight?.savedId === savedDemo.id)
-            return <article className={`flight-card ${selected ? 'selected' : ''}`} key={flight.id}>
-              {index === 0 && <span className="best-badge">Оптимальный</span>}
-              <div className="airline"><i>{flight.logo}</i><div><strong>{flight.airline}</strong><span>Эконом · багаж включён</span></div></div>
-              <div className="flight-time"><div><strong>{flight.departure}</strong><span>{booking.origin}</span></div><div className="flight-line"><small>{flight.duration}</small><b><Plane size={14} /></b><small>{flight.stops}</small></div><div><strong>{flight.arrival}</strong><span>{booking.destination.split(',')[0]}</span></div></div>
-              <div className="flight-price"><small>демо · за 1 пассажира</small><strong>{formatOfferPrice(flight.price, 'RUB')}</strong><div><button type="button" disabled={offerBusy || offersLoading} onClick={() => onSaveFlight(flight)}>{selected ? <><Check size={15} />Сохранено</> : savedDemo ? 'Использовать' : 'Сохранить в поездку'}</button></div></div>
-            </article>
-          })}
-        </div>
-        <section className="saved-offers panel" aria-label="Сохранённые авиабилеты">
-          <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые авиабилеты</h3></div><span>{savedFlights.length} шт.</span></div>
-          {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить рейс.</p>}
-          {offersLoading && <p className="saved-offer-hint">Загружаем авиабилеты из базы…</p>}
-          {offersError && <p className="form-message error" role="alert">{offersError}</p>}
-          {!offersLoading && tripId && savedFlights.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых рейсов.</p>}
-          <div className="saved-offer-items">
-            {savedFlights.map((saved) => <div className="saved-offer-item" key={saved.id}>
-              <div><strong>{saved.airline}{saved.flight_number ? ` · ${saved.flight_number}` : ''}</strong><span>{saved.origin} → {saved.destination} · {new Date(saved.departure_at).toISOString().slice(0, 16).replace('T', ' ')} UTC</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
-              <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.flight?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedFlight(saved)}>{booking.flight?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedFlight(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
-            </div>)}
+      {searchResult && (
+        <section className="results-section flight-results-section">
+          <div className="results-heading">
+            <div><p className="eyebrow">РЕЗУЛЬТАТЫ API · {searchResult.mode === 'mock' ? 'MOCK' : 'DUFFEL SANDBOX'}</p><h3>{origin} → {destination}</h3></div>
+            <label className="flight-sort">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">По умолчанию</option><option value="price">Сначала дешевле</option><option value="departure">По времени вылета</option></select></label>
+          </div>
+          <p className="flight-search-disclaimer">{searchResult.warning}</p>
+          {results.length === 0 && <p className="saved-offer-hint">Тестовых вариантов для заданных параметров не найдено.</p>}
+          <div className="flight-list">
+            {results.map((offer) => {
+              const existing = savedFlights.find((item) => item.provider === offer.provider && item.provider_offer_id === offer.provider_offer_id)
+              const selected = Boolean(existing && booking.flight?.savedId === existing.id)
+              return <article className={`flight-card ${selected ? 'selected' : ''}`} key={`${offer.provider}:${offer.provider_offer_id}`}>
+                <div className="airline"><i>{offer.airline.slice(0, 2).toUpperCase()}</i><div><strong>{offer.airline}</strong><span>{offer.flight_number ?? 'Номер не указан'} · тестовый рейс</span></div></div>
+                <div className="flight-time">
+                  <div><strong>{utcClock(offer.departure_at)}</strong><span>{offer.origin} · UTC</span></div>
+                  <div className="flight-line"><small>{flightDuration(offer.departure_at, offer.arrival_at)}</small><b><Plane size={14} /></b><small>{offer.stops === 0 ? 'Без пересадок' : `${offer.stops} пересад.`}</small></div>
+                  <div><strong>{utcClock(offer.arrival_at)}</strong><span>{offer.destination} · UTC</span></div>
+                </div>
+                <div className="flight-price">
+                  <small>Тестовая цена за {offer.passengers} пасс.</small>
+                  <strong>{formatOfferPrice(offer.total_price, offer.currency)}</strong>
+                  <div><button type="button" disabled={!tripId || offerBusy || offersLoading} onClick={() => existing ? onSelectSavedFlight(existing) : onSaveFlight(offer)}>{selected ? <><Check size={15} />В поездке</> : existing ? 'Использовать' : 'Сохранить в поездку'}</button></div>
+                </div>
+              </article>
+            })}
           </div>
         </section>
-        <div className="flow-actions"><button className="secondary-action" onClick={() => notify('Вернуться к созданию можно через «Новая поездка»')}><ArrowLeft size={17} />Назад</button><button className="primary-action" disabled={!booking.flight || offersLoading} onClick={onContinue}>Продолжить к отелям <ArrowRight size={17} /></button></div>
-      </section>}
+      )}
+
+      <section className="saved-offers panel" aria-label="Сохранённые авиабилеты">
+        <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые авиабилеты</h3></div><span>{savedFlights.length} шт.</span></div>
+        {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить рейс.</p>}
+        {offersLoading && <p className="saved-offer-hint">Загружаем авиабилеты из базы…</p>}
+        {offersError && <p className="form-message error" role="alert">{offersError}</p>}
+        {!offersLoading && tripId && savedFlights.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых рейсов.</p>}
+        <div className="saved-offer-items">
+          {savedFlights.map((saved) => <div className="saved-offer-item" key={saved.id}>
+            <div><strong>{saved.airline}{saved.flight_number ? ` · ${saved.flight_number}` : ''}</strong><span>{saved.origin} → {saved.destination} · {new Date(saved.departure_at).toISOString().slice(0, 16).replace('T', ' ')} UTC</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
+            <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.flight?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedFlight(saved)}>{booking.flight?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedFlight(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
+          </div>)}
+        </div>
+      </section>
+      <div className="flow-actions"><button className="secondary-action" onClick={() => notify('Вернуться к созданию можно через «Новая поездка»')}><ArrowLeft size={17} />Назад</button><button className="primary-action" disabled={!booking.flight || offersLoading} onClick={onContinue}>Продолжить к отелям <ArrowRight size={17} /></button></div>
     </>
   )
 }
 
 export function HotelsView({ booking, onBack, onContinue, tripId, savedHotels, offersLoading, offersError, offerBusy, onSaveHotel, onSelectSavedHotel, onDeleteSavedHotel }: SharedProps & SavedHotelActions) {
+  const [city, setCity] = useState(() => suggestedHotelCity(booking.destination))
+  const [checkIn, setCheckIn] = useState(() => initialHotelDates(booking.startDate, booking.endDate).check_in)
+  const [checkOut, setCheckOut] = useState(() => initialHotelDates(booking.startDate, booking.endDate).check_out)
+  const [guests, setGuests] = useState(2)
+  const [rooms, setRooms] = useState(1)
   const [sort, setSort] = useState<'recommended' | 'price' | 'rating'>('recommended')
-  const [district, setDistrict] = useState('Все районы')
-  const [amenity, setAmenity] = useState('Любые удобства')
-  const nights = stayNights(booking.startDate, booking.endDate)
-  const visibleHotels = hotels
-    .filter((hotel) => district === 'Все районы' || hotel.district === district)
-    .filter((hotel) => amenity === 'Любые удобства' || hotel.amenities.includes(amenity))
-    .sort((a, b) => sort === 'price' ? a.price - b.price : sort === 'rating' ? b.rating - a.rating : Number(a.id) - Number(b.id))
+  const [searchResult, setSearchResult] = useState<HotelSearchResult | null>(null)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const requestId = useRef(0)
+
+  // Search results are not persistent; saved hotels always come from PostgreSQL.
+  useEffect(() => {
+    requestId.current += 1
+    setSearchResult(null)
+    setSearchError('')
+    setSearchLoading(false)
+    setCity(suggestedHotelCity(booking.destination))
+    const dates = initialHotelDates(booking.startDate, booking.endDate)
+    setCheckIn(dates.check_in)
+    setCheckOut(dates.check_out)
+  }, [tripId, booking.destination, booking.startDate, booking.endDate])
+
+  useEffect(() => () => { requestId.current += 1 }, [])
+
+  const invalidateSearch = () => {
+    requestId.current += 1
+    setSearchResult(null)
+    setSearchError('')
+    setSearchLoading(false)
+  }
+
+  const runSearch = async () => {
+    if (searchLoading) return
+    let query: HotelSearchParams
+    try {
+      query = validateHotelSearch({
+        city,
+        check_in: checkIn,
+        check_out: checkOut,
+        guests,
+        rooms,
+        max_results: 10,
+        mock_currency: booking.currency === 'EUR' || booking.currency === 'USD' ? booking.currency : 'RUB',
+      }, tripId ? booking.startDate : undefined, tripId ? booking.endDate : undefined)
+    } catch (caught) {
+      setSearchResult(null)
+      setSearchError(caught instanceof Error ? caught.message : 'Проверьте параметры проживания.')
+      return
+    }
+
+    const currentRequestId = ++requestId.current
+    setSearchLoading(true)
+    setSearchError('')
+    setSearchResult(null)
+    try {
+      const found = await frontendApi.searchHotels(query)
+      if (currentRequestId !== requestId.current) return
+      setSearchResult(found)
+    } catch (caught) {
+      if (currentRequestId !== requestId.current) return
+      setSearchError(caught instanceof Error ? caught.message : 'Не удалось найти тестовые отели.')
+    } finally {
+      if (currentRequestId === requestId.current) setSearchLoading(false)
+    }
+  }
+
+  const results = [...(searchResult?.offers ?? [])].sort((a, b) => {
+    if (sort === 'price') return Number(a.total_price) - Number(b.total_price)
+    if (sort === 'rating') return b.demo_rating - a.demo_rating
+    return 0
+  })
+  const nights = searchResult?.offers[0]
+    ? stayNights(searchResult.offers[0].check_in, searchResult.offers[0].check_out)
+    : stayNights(checkIn, checkOut)
+
   return (
     <>
       <FlowHeader current={2} booking={booking} />
-      <section className="results-section hotel-section">
-        <div className="results-heading"><div><p className="eyebrow">ПОДБЕРИТЕ МЕСТО ДЛЯ ОТДЫХА</p><h3>Демонстрационные отели Рима</h3><span className="hotel-stay-dates">{formatDate(booking.startDate)} — {formatDate(booking.endDate)} · {nights} ночей</span></div></div>
-        <div className="hotel-filters">
-          <label className="hotel-filter featured-filter">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">Рекомендуемые</option><option value="price">Сначала дешевле</option><option value="rating">По рейтингу</option></select></label>
-          <label className="hotel-filter">Район<select value={district} onChange={(event) => setDistrict(event.target.value)}><option>Все районы</option><option>Центр</option><option>Навона</option><option>Монти</option></select></label>
-          <label className="hotel-filter">Удобства<select value={amenity} onChange={(event) => setAmenity(event.target.value)}><option>Любые удобства</option><option>Wi-Fi</option><option>Завтрак</option><option>Фитнес</option><option>Терраса</option><option>Кондиционер</option></select></label>
+      <section className="booking-search panel hotel-search-panel">
+        <div className="section-title">
+          <div><p className="eyebrow">Поиск через FastAPI</p><h3>Отели</h3></div>
+          <span className="powered-note">MOCK · бесплатно · только тестовые данные</span>
         </div>
-        <div className="hotel-grid">
-          {visibleHotels.map((hotel) => {
-            const savedDemo = savedHotels.find((item) => item.provider === 'demo' && item.provider_offer_id === `demo-hotel-${hotel.id}`)
-            const selected = Boolean(savedDemo && booking.hotel?.savedId === savedDemo.id)
-            return <article className={`hotel-card ${selected ? 'selected' : ''}`} key={hotel.id}>
-              <div className={`hotel-photo photo-${hotel.imagePosition}`} style={{ backgroundImage: `url(${hotelSheet})` }} aria-label={`Фотография отеля ${hotel.name}`} />
-              <div className="hotel-body"><div className="hotel-title-line"><div><h4>{hotel.name}</h4><div className="hotel-stars" aria-label={`Рейтинг ${hotel.rating} из 5`}>{Array.from({ length: 5 }, (_, index) => <Star key={index} size={13} fill={index < Math.round(hotel.rating) ? 'currentColor' : 'none'} />)}</div></div><span className="hotel-score">{hotel.rating.toFixed(1)}</span></div><p className="hotel-reviews">Превосходно · {hotel.reviews} отзывов</p><p className="hotel-address"><MapPin size={14} />{hotel.address}</p><p className="hotel-description">Уютный отель с удобным расположением для прогулок по историческому центру.</p><div className="hotel-amenities">{hotel.amenities.map((item) => <span key={item}>{item}</span>)}</div></div>
-              <div className="hotel-price"><div><strong>{formatOfferPrice(hotel.price, 'RUB')}</strong><span>за ночь · всего {formatOfferPrice(hotel.price * nights, 'RUB')} (демо)</span></div><button type="button" disabled={offerBusy || offersLoading} onClick={() => onSaveHotel(hotel)}>{selected ? <><Check size={14} />Сохранено</> : savedDemo ? 'Использовать' : 'Сохранить отель'}</button></div>
-            </article>
-          })}
-        </div>
-        <p className="external-disclaimer">Это демонстрационные отели Рима, а не реальные варианты для выбранного города. Routea не осуществляет бронирование. Цена за всю поездку рассчитана условно.</p>
-        <section className="saved-offers panel" aria-label="Сохранённые отели">
-          <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые отели</h3></div><span>{savedHotels.length} шт.</span></div>
-          {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить отель.</p>}
-          {offersLoading && <p className="saved-offer-hint">Загружаем отели из базы…</p>}
-          {offersError && <p className="form-message error" role="alert">{offersError}</p>}
-          {!offersLoading && tripId && savedHotels.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых отелей.</p>}
-          <div className="saved-offer-items">
-            {savedHotels.map((saved) => <div className="saved-offer-item" key={saved.id}>
-              <div><strong>{saved.name}</strong><span>{saved.address || 'Адрес не указан'} · {saved.check_in} — {saved.check_out}</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
-              <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.hotel?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedHotel(saved)}>{booking.hotel?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedHotel(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
-            </div>)}
-          </div>
-        </section>
-        <div className="flow-actions"><button className="secondary-action" onClick={onBack}><ArrowLeft size={17} />К билетам</button><button className="primary-action" disabled={!booking.hotel || offersLoading} onClick={onContinue}>К карте и маршруту <ArrowRight size={17} /></button></div>
+        <form className="hotel-search-form" onSubmit={(event) => { event.preventDefault(); void runSearch() }}>
+          <label><span>Город</span><div><MapPin size={16} /><input aria-label="Город размещения" maxLength={120} value={city} placeholder="Казань" onChange={(event) => { invalidateSearch(); setCity(event.target.value) }} /></div></label>
+          <label><span>Заселение</span><div><CalendarDays size={16} /><input aria-label="Дата заселения" type="date" min={utcToday()} value={checkIn} onChange={(event) => { invalidateSearch(); setCheckIn(event.target.value) }} /></div></label>
+          <label><span>Выезд</span><div><CalendarDays size={16} /><input aria-label="Дата выезда" type="date" min={checkIn} value={checkOut} onChange={(event) => { invalidateSearch(); setCheckOut(event.target.value) }} /></div></label>
+          <label><span>Гости</span><div><select aria-label="Количество гостей" value={guests} onChange={(event) => { invalidateSearch(); setGuests(Number(event.target.value)) }}>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></div></label>
+          <label><span>Номера</span><div><select aria-label="Количество номеров" value={rooms} onChange={(event) => { invalidateSearch(); setRooms(Number(event.target.value)) }}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}</option>)}</select></div></label>
+          <button type="submit" className="primary-action" disabled={searchLoading}><Search size={17} />{searchLoading ? 'Ищем…' : 'Найти отели'}</button>
+        </form>
+        <p className="flight-search-footnote">Тестовый поиск по названию города. Даты должны соответствовать поездке; выезд разрешён на следующий день после её окончания. До четырёх гостей на номер.</p>
+        {searchError && <p className="form-message error" role="alert">{searchError}</p>}
       </section>
+
+      {searchResult && (
+        <section className="results-section hotel-section">
+          <div className="results-heading">
+            <div><p className="eyebrow">РЕЗУЛЬТАТЫ API · MOCK</p><h3>Тестовые отели: {city}</h3><span className="hotel-stay-dates">{formatDate(checkIn)} — {formatDate(checkOut)} · {nights} ночей</span></div>
+            <label className="hotel-filter featured-filter">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">По умолчанию</option><option value="price">Сначала дешевле</option><option value="rating">По демо-рейтингу</option></select></label>
+          </div>
+          <p className="flight-search-disclaimer">{searchResult.warning}</p>
+          {results.length === 0 && <p className="saved-offer-hint">Тестовых вариантов для заданных параметров не найдено.</p>}
+          <div className="hotel-grid">
+            {results.map((offer, index) => {
+              const existing = savedHotels.find((item) => item.provider === offer.provider && item.provider_offer_id === offer.provider_offer_id)
+              const selected = Boolean(existing && booking.hotel?.savedId === existing.id)
+              return <article className={`hotel-card ${selected ? 'selected' : ''}`} key={`${offer.provider}:${offer.provider_offer_id}`}>
+                <div className={`hotel-photo hotel-demo-art hotel-demo-art-${index % 3}`} aria-label="Декоративная иллюстрация тестового отеля"><Building2 size={38} /><span>MOCK</span></div>
+                <div className="hotel-body">
+                  <div className="hotel-title-line"><div><h4>{offer.name}</h4><div className="hotel-stars" aria-label={`Условный рейтинг ${offer.demo_rating} из 5`}>{Array.from({ length: 5 }, (_, i) => <Star key={i} size={13} fill={i < Math.round(offer.demo_rating) ? 'currentColor' : 'none'} />)}</div></div><span className="hotel-score">{offer.demo_rating.toFixed(1)}</span></div>
+                  <p className="hotel-reviews">Условный демо-рейтинг · не реальные отзывы</p>
+                  <p className="hotel-address"><MapPin size={14} />{offer.address}</p>
+                  <p className="hotel-description">Тестовое предложение на {nights} ночей · {offer.guests} гостей · {offer.rooms} ном.</p>
+                  <div className="hotel-amenities">{offer.amenities.map((item) => <span key={item}>{item}</span>)}</div>
+                </div>
+                <div className="hotel-price"><div><strong>{formatOfferPrice(offer.total_price, offer.currency)}</strong><span>за всё проживание · {formatOfferPrice(offer.nightly_price, offer.currency)} за ночь за все номера</span></div><button type="button" disabled={!tripId || offerBusy || offersLoading} onClick={() => existing ? onSelectSavedHotel(existing) : onSaveHotel(offer)}>{selected ? <><Check size={14} />В поездке</> : existing ? 'Использовать' : 'Сохранить отель'}</button></div>
+              </article>
+            })}
+          </div>
+          <p className="external-disclaimer">Все названия, адреса, оценки, удобства и цены вымышлены. Routea не осуществляет бронирование.</p>
+        </section>
+      )}
+
+      <section className="saved-offers panel" aria-label="Сохранённые отели">
+        <div className="results-heading"><div><p className="eyebrow">ИЗ POSTGRESQL</p><h3>Сохранённые отели</h3></div><span>{savedHotels.length} шт.</span></div>
+        {!tripId && <p className="saved-offer-hint">Сначала создайте или откройте поездку, чтобы сохранить отель.</p>}
+        {offersLoading && <p className="saved-offer-hint">Загружаем отели из базы…</p>}
+        {offersError && <p className="form-message error" role="alert">{offersError}</p>}
+        {!offersLoading && tripId && savedHotels.length === 0 && <p className="saved-offer-hint">В этой поездке ещё нет сохранённых отелей.</p>}
+        <div className="saved-offer-items">
+          {savedHotels.map((saved) => <div className="saved-offer-item" key={saved.id}>
+            <div><strong>{saved.name}</strong><span>{saved.address || 'Адрес не указан'} · {saved.check_in} — {saved.check_out}</span><small>{formatOfferPrice(saved.total_price, saved.currency)} · источник: {saved.provider}</small></div>
+            <div className="saved-offer-buttons"><button type="button" disabled={offerBusy} className={booking.hotel?.savedId === saved.id ? 'chosen' : ''} onClick={() => onSelectSavedHotel(saved)}>{booking.hotel?.savedId === saved.id ? 'В маршруте' : 'Использовать'}</button><button type="button" className="remove" disabled={offerBusy} onClick={() => onDeleteSavedHotel(saved.id)}>Удалить</button>{saved.booking_url && <a href={saved.booking_url} target="_blank" rel="noopener noreferrer">Сайт поставщика <ExternalLink size={12} /></a>}</div>
+          </div>)}
+        </div>
+      </section>
+      <div className="flow-actions"><button className="secondary-action" onClick={onBack}><ArrowLeft size={17} />К билетам</button><button className="primary-action" disabled={!booking.hotel || offersLoading} onClick={onContinue}>К карте и маршруту <ArrowRight size={17} /></button></div>
     </>
   )
 }

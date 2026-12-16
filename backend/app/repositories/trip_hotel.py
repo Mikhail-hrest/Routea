@@ -38,11 +38,12 @@ class TripHotelRepository:
         return result.scalar_one_or_none()
 
     async def any_outside_range(self, trip_id: UUID, start: date, end: date) -> bool:
+        last_checkout = end if end == date.max else end + timedelta(days=1)
         result = await self.db.execute(
             select(TripHotel.id)
             .where(
                 TripHotel.trip_id == trip_id,
-                (TripHotel.check_in < start) | (TripHotel.check_out > end + timedelta(days=1)),
+                (TripHotel.check_in < start) | (TripHotel.check_out > last_checkout),
             )
             .limit(1)
         )

@@ -16,6 +16,9 @@ from pydantic import (
 )
 
 
+MAX_TRIP_DAYS = 365
+
+
 TripTitle = Annotated[
     str,
     StringConstraints(
@@ -72,9 +75,9 @@ class TripCreate(BaseModel):
     @model_validator(mode="after")
     def dates_in_order(self):
         if self.end_date < self.start_date:
-            raise ValueError(
-                "Дата окончания не может быть раньше даты начала"
-            )
+            raise ValueError("Дата окончания не может быть раньше даты начала")
+        if (self.end_date - self.start_date).days + 1 > MAX_TRIP_DAYS:
+            raise ValueError(f"Поездка не может быть длиннее {MAX_TRIP_DAYS} дней")
         return self
 
 

@@ -7,3 +7,5 @@ email-validator
 pwdlib[argon2]
 PyJWT
 greenlet
+httpx>=0.27,<1
+tzdata

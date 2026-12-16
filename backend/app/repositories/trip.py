@@ -24,8 +24,12 @@ class TripRepository:
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def get_for_user(self, trip_id: UUID, user_id: UUID) -> Trip | None:
+    async def get_for_user(self, trip_id: UUID, user_id: UUID,
+                           *, for_update: bool = False) -> Trip | None:
         query = select(Trip).where(Trip.id == trip_id, Trip.user_id == user_id)
+        if for_update:
+            # This lock serializes changing trip bounds with saving dated records.
+            query = query.with_for_update(of=Trip)
         result = await self.db.execute(query)
         return result.scalar_one_or_none()
 

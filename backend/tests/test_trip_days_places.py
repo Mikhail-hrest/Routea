@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from app.core.exceptions import (
-    DuplicateTripDayError, InvalidTripDayDateError, PlaceNotFoundError,
+    PlaceNotFoundError,
     PlaceOrderConflictError, TripDayNotFoundError, TripDaysOutsideRangeError,
 )
 from app.repositories.place import PlaceRepository
@@ -54,48 +54,24 @@ class TripDayServiceTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.uid, self.tid, self.did = uuid4(), uuid4(), uuid4()
         self.trip = SimpleNamespace(start_date=date(2027, 6, 1), end_date=date(2027, 6, 7))
-        self.db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock(), rollback=AsyncMock())
+        self.db = SimpleNamespace()
         self.service = TripDayService(self.db)
         self.service.trips = SimpleNamespace(get_for_user=AsyncMock(return_value=self.trip))
         self.service.days = SimpleNamespace(
-            find_by_date=AsyncMock(return_value=None), add=Mock(),
             list_for_trip=AsyncMock(return_value=[]), get_owned=AsyncMock(),
-            delete=AsyncMock(),
         )
 
-    async def test_create_day_inside_trip(self):
-        day = await self.service.create(self.uid, self.tid, TripDayCreate(day_date=date(2027, 6, 4)))
-        self.assertEqual(day.trip_id, self.tid)
+    async def test_list_days_is_read_only(self):
+        self.assertEqual(await self.service.list_for_trip(self.uid, self.tid), [])
         self.service.trips.get_for_user.assert_awaited_once_with(self.tid, self.uid)
-        self.db.commit.assert_awaited_once()
-
-    async def test_outside_trip_is_rejected(self):
-        with self.assertRaises(InvalidTripDayDateError):
-            await self.service.create(self.uid, self.tid, TripDayCreate(day_date=date(2027, 7, 1)))
-        self.db.commit.assert_not_awaited()
-
-    async def test_duplicate_day_rejected(self):
-        self.service.days.find_by_date.return_value = object()
-        with self.assertRaises(DuplicateTripDayError):
-            await self.service.create(self.uid, self.tid, TripDayCreate(day_date=date(2027, 6, 2)))
-        self.db.commit.assert_not_awaited()
+        for forbidden in ('create', 'update', 'delete'):
+            self.assertFalse(hasattr(self.service, forbidden))
 
     async def test_lookup_returns_not_found_for_foreign_day(self):
         self.service.days.get_owned.return_value = None
         with self.assertRaises(TripDayNotFoundError):
             await self.service.get(self.uid, self.tid, self.did)
         self.service.days.get_owned.assert_awaited_once_with(self.uid, self.tid, self.did)
-
-    async def test_day_update_checks_range_and_omitted_fields(self):
-        day = SimpleNamespace(id=self.did, trip_id=self.tid, day_date=date(2027, 6, 2))
-        self.service.days.get_owned.return_value = day
-        await self.service.update(self.uid, self.tid, self.did, TripDayUpdate())
-        self.db.commit.assert_not_awaited()
-        with self.assertRaises(InvalidTripDayDateError):
-            await self.service.update(
-                self.uid, self.tid, self.did, TripDayUpdate(day_date=date(2027, 6, 10))
-            )
-        self.assertEqual(day.day_date, date(2027, 6, 2))
 
 
 class PlaceServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -186,8 +162,10 @@ class ExistingTripDateChangeTests(unittest.IsolatedAsyncioTestCase):
         db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
         service = TripService(db)
         service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
+        service.flights = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
+        service.expenses = SimpleNamespace(any_outside_range=AsyncMock(return_value=False), any_for_trip=AsyncMock(return_value=False))
         service.repository = SimpleNamespace(get_for_user=AsyncMock(return_value=SimpleNamespace(
-            start_date=date(2027, 6, 1), end_date=date(2027, 6, 7)
+            start_date=date(2027, 6, 1), end_date=date(2027, 6, 7), currency="EUR"
         )))
         service.days = SimpleNamespace(
             list_for_trip=AsyncMock(return_value=[SimpleNamespace(

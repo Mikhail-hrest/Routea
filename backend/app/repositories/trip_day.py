@@ -19,12 +19,15 @@ class TripDayRepository:
     def add(self, day: TripDay) -> None:
         self.db.add(day)
 
-    async def list_for_trip(self, trip_id: UUID) -> list[TripDay]:
-        result = await self.db.execute(
-            select(TripDay)
-            .where(TripDay.trip_id == trip_id)
-            .order_by(TripDay.day_date, TripDay.id)
-        )
+    async def list_for_trip(self, trip_id: UUID, *, for_update: bool = False) -> list[TripDay]:
+        query = (select(TripDay)
+                 .where(TripDay.trip_id == trip_id)
+                 .order_by(TripDay.day_date, TripDay.id))
+        if for_update:
+            # Prevent a place from being created between the emptiness check
+            # and deletion of a shortened day (place creation locks its day).
+            query = query.with_for_update(of=TripDay)
+        result = await self.db.execute(query)
         return list(result.scalars().all())
 
     async def get_owned(self, user_id: UUID, trip_id: UUID, day_id: UUID,

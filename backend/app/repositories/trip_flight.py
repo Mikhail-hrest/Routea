@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.trip import Trip
@@ -38,3 +38,15 @@ class TripFlightRepository:
 
     async def delete(self, flight: TripFlight) -> None:
         await self.db.delete(flight)
+
+    async def any_outside_range(self, trip_id: UUID, start, end) -> bool:
+        # TIMESTAMPTZ is compared by departure date in UTC, independently of
+        # the PostgreSQL connection's session timezone.
+        departure_utc_date = cast(func.timezone("UTC", TripFlight.departure_at), Date)
+        result = await self.db.execute(
+            select(TripFlight.id)
+            .where(TripFlight.trip_id == trip_id)
+            .where((departure_utc_date < start) | (departure_utc_date > end))
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None

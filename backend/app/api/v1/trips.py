@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
     InvalidTripDatesError, TripDaysOutsideRangeError, TripNotFoundError,
-    SavedHotelsOutsideTripRangeError,
+    SavedHotelsOutsideTripRangeError, SavedFlightsOutsideTripRangeError,
+    TripExpensesOutsideRangeError, TripCurrencyChangeError,
 )
 from app.db.session import get_db
 from app.dependencies import get_current_user
@@ -57,6 +58,21 @@ async def update_trip(trip_id: UUID, data: TripUpdate, current_user: CurrentUser
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Нельзя изменить даты: сохранённый отель выходит за пределы поездки",
         ) from exc
+    except SavedFlightsOutsideTripRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Нельзя изменить даты: сохранённый рейс выходит за пределы поездки (дата вылета UTC)",
+        ) from exc
+    except TripExpensesOutsideRangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Нельзя изменить даты: есть расходы за пределами нового периода поездки",
+        ) from exc
+    except TripCurrencyChangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Нельзя изменить валюту при наличии расходов. Без расходов укажите также бюджет в новой валюте.",
+        ) from exc
     except TripDaysOutsideRangeError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -65,7 +81,7 @@ async def update_trip(trip_id: UUID, data: TripUpdate, current_user: CurrentUser
     except InvalidTripDatesError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Дата окончания не может быть раньше даты начала",
+            detail="Проверьте даты поездки: дата окончания не раньше начала, максимум 365 дней",
         ) from exc
 
 

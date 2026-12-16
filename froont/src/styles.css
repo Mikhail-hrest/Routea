@@ -834,3 +834,43 @@ body, body * { font-family: 'Inter', system-ui, sans-serif !important; }
 @media (max-width: 660px) { .budget-expense-form { grid-template-columns: 1fr; } }
 
 .trip-budget-layout > .budget-manual-expenses { grid-column: 1 / -1; }
+
+/* Search results come from FastAPI MOCK or Duffel Sandbox (one-way, IATA). */
+.flight-search-panel .api-flight-form { grid-template-columns: minmax(75px, 1fr) 28px minmax(75px, 1fr) minmax(135px, 1.15fr) minmax(70px, .7fr) minmax(105px, .9fr) auto; }
+.api-flight-form select { min-width: 0; width: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 10px; font-weight: 600; }
+.flight-search-footnote { color: var(--muted); font-size: 10px; margin: 12px 0 0; line-height: 1.5; }
+.flight-search-disclaimer { margin: 0 0 15px; padding: 9px 12px; font-size: 11px; line-height: 1.45; color: #825a29; background: #fff3e1; border: 1px solid #efd6ac; border-radius: 6px; }
+@media (max-width: 1100px) {
+  .flight-search-panel .api-flight-form { grid-template-columns: 1fr 30px 1fr 1fr; }
+  .flight-search-panel .api-flight-form label:nth-of-type(4),
+  .flight-search-panel .api-flight-form label:nth-of-type(5),
+  .flight-search-panel .api-flight-form > .primary-action { grid-row: 2; }
+  .flight-search-panel .api-flight-form label:nth-of-type(5) { grid-column: span 2; }
+}
+@media (max-width: 780px) {
+  .flight-search-panel .api-flight-form { grid-template-columns: 1fr 30px 1fr; }
+  .flight-search-panel .api-flight-form label:nth-of-type(3),
+  .flight-search-panel .api-flight-form label:nth-of-type(4),
+  .flight-search-panel .api-flight-form label:nth-of-type(5),
+  .flight-search-panel .api-flight-form > .primary-action { grid-row: auto; grid-column: auto; }
+  .flight-search-panel .api-flight-form label:nth-of-type(5) { grid-column: span 2; }
+}
+@media (max-width: 520px) {
+  .flight-search-panel .api-flight-form { grid-template-columns: 1fr; }
+  .flight-search-panel .api-flight-form label:nth-of-type(5) { grid-column: auto; }
+}
+
+/* MOCK hotel search uses the same design language as flight search. */
+.hotel-search-panel { padding: 18px; border-radius: 7px; }
+.hotel-search-panel .section-title h3 { font: 700 18px/1.25 'Inter', sans-serif; }
+.hotel-search-form { display: grid; grid-template-columns: minmax(155px, 1.6fr) repeat(2, minmax(130px, 1.2fr)) repeat(2, minmax(80px, .7fr)) auto; align-items: end; gap: 8px; margin-top: 12px; }
+.hotel-search-form label { display: flex; flex-direction: column; min-width: 0; gap: 6px; font-size: 10px; color: var(--muted); }
+.hotel-search-form label > div { display: flex; align-items: center; gap: 8px; min-height: 39px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--muted); }
+.hotel-search-form input, .hotel-search-form select { min-width: 0; width: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 10px; font-weight: 600; }
+.hotel-search-form > .primary-action { min-height: 39px; white-space: nowrap; }
+.hotel-demo-art { display: flex; align-items: center; justify-content: center; color: #355a51; background: linear-gradient(145deg, #dcebe3, #a9cab7); }
+.hotel-demo-art-1 { background: linear-gradient(145deg, #f3e5d8, #d7bc9c); color: #776044; }
+.hotel-demo-art-2 { background: linear-gradient(145deg, #e1e9f2, #b6cadd); color: #45637b; }
+.hotel-demo-art > span { font-size: 10px; letter-spacing: 1px; }
+@media (max-width: 1110px) { .hotel-search-form { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 650px) { .hotel-search-form { grid-template-columns: 1fr; } .hotel-search-form > .primary-action { width: 100%; } }

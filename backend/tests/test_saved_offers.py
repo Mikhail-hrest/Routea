@@ -127,7 +127,7 @@ class OfferServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_flight_create_saves_and_commits(self):
         obj = await self.flights.create(self.user_id, self.trip_id, TripFlightCreate.model_validate(FLIGHT))
         self.assertEqual(obj.trip_id, self.trip_id)
-        self.flights.trips.get_for_user.assert_awaited_once_with(self.trip_id, self.user_id)
+        self.flights.trips.get_for_user.assert_awaited_once_with(self.trip_id, self.user_id, for_update=True)
         self.flights.flights.add.assert_called_once()
         self.db.commit.assert_awaited_once()
 
@@ -206,7 +206,7 @@ class TripResizingTest(unittest.IsolatedAsyncioTestCase):
     async def test_trip_rejects_dates_that_orphan_hotel(self):
         trip_id,user_id = uuid4(),uuid4()
         service = TripService(SimpleNamespace(commit=AsyncMock(),refresh=AsyncMock()))
-        trip = SimpleNamespace(id=trip_id, start_date=date(2027,6,1),end_date=date(2027,6,7))
+        trip = SimpleNamespace(id=trip_id, start_date=date(2027,6,1),end_date=date(2027,6,7), currency="EUR")
         service.repository = SimpleNamespace(get_for_user=AsyncMock(return_value=trip))
         service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=True))
         with self.assertRaises(SavedHotelsOutsideTripRangeError):
