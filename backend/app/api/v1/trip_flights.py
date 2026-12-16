@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
-    InvalidFlightTimesError, SavedFlightNotFoundError, TripNotFoundError,
+    InvalidFlightTimesError, InvalidFlightDateError, SavedFlightNotFoundError, TripNotFoundError,
 )
 from app.db.session import get_db
 from app.dependencies import get_current_user
@@ -24,6 +24,9 @@ def error_response(exc: Exception) -> HTTPException:
     if isinstance(exc, InvalidFlightTimesError):
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                              "Время прибытия должно быть позже времени вылета")
+    if isinstance(exc, InvalidFlightDateError):
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                             "Дата вылета (UTC) должна входить в период поездки")
     raise exc
 
 
@@ -33,7 +36,7 @@ async def create_flight(trip_id: UUID, data: TripFlightCreate,
                         current_user: CurrentUser, db: DbSession):
     try:
         return await TripFlightService(db).create(current_user.id, trip_id, data)
-    except TripNotFoundError as exc:
+    except (TripNotFoundError, InvalidFlightDateError) as exc:
         raise error_response(exc) from exc
 
 
@@ -59,7 +62,8 @@ async def update_flight(trip_id: UUID, flight_id: UUID, data: TripFlightUpdate,
                         current_user: CurrentUser, db: DbSession):
     try:
         return await TripFlightService(db).update(current_user.id, trip_id, flight_id, data)
-    except (SavedFlightNotFoundError, InvalidFlightTimesError) as exc:
+    except (TripNotFoundError, SavedFlightNotFoundError,
+            InvalidFlightTimesError, InvalidFlightDateError) as exc:
         raise error_response(exc) from exc
 
 

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,8 +18,11 @@ class TripHotelService:
         self.trips = TripRepository(db)
         self.hotels = TripHotelRepository(db)
 
-    async def _owned_trip(self, user_id: UUID, trip_id: UUID):
-        trip = await self.trips.get_for_user(trip_id, user_id)
+    async def _owned_trip(self, user_id: UUID, trip_id: UUID, *, for_update: bool = False):
+        if for_update:
+            trip = await self.trips.get_for_user(trip_id, user_id, for_update=True)
+        else:
+            trip = await self.trips.get_for_user(trip_id, user_id)
         if trip is None:
             raise TripNotFoundError()
         return trip
@@ -28,13 +31,14 @@ class TripHotelService:
     def validate_stay(trip, check_in, check_out) -> None:
         if check_out <= check_in:
             raise InvalidHotelStayError()
-        if check_in < trip.start_date or check_out > trip.end_date + timedelta(days=1):
+        last_checkout = trip.end_date if trip.end_date == date.max else trip.end_date + timedelta(days=1)
+        if check_in < trip.start_date or check_out > last_checkout:
             raise InvalidHotelStayError()
 
     async def create(
         self, user_id: UUID, trip_id: UUID, data: TripHotelCreate,
     ) -> TripHotel:
-        trip = await self._owned_trip(user_id, trip_id)
+        trip = await self._owned_trip(user_id, trip_id, for_update=True)
         self.validate_stay(trip, data.check_in, data.check_out)
         hotel = TripHotel(trip_id=trip_id, **data.model_dump())
         self.hotels.add(hotel)
@@ -57,7 +61,7 @@ class TripHotelService:
     async def update(
         self, user_id: UUID, trip_id: UUID, hotel_id: UUID, data: TripHotelUpdate,
     ) -> TripHotel:
-        trip = await self._owned_trip(user_id, trip_id)
+        trip = await self._owned_trip(user_id, trip_id, for_update=True)
         hotel = await self.get(user_id, trip_id, hotel_id)
         changes = data.model_dump(exclude_unset=True)
         check_in = changes.get("check_in", hotel.check_in)

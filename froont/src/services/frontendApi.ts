@@ -112,6 +112,77 @@ export type SavedFlight = {
   updated_at: string
 }
 
+export type FlightSearchOffer = {
+  provider: 'mock' | 'duffel'
+  provider_offer_id: string
+  airline: string
+  flight_number: string | null
+  origin: string
+  destination: string
+  departure_at: string
+  arrival_at: string
+  passengers: number
+  total_price: string
+  currency: string
+  booking_url: null
+  stops: number
+  operating_carriers: string[]
+  is_test_data: true
+}
+
+export type FlightSearchParams = {
+  origin: string
+  destination: string
+  departure_date: string
+  passengers: number
+  cabin_class: 'economy' | 'premium_economy' | 'business' | 'first'
+  max_results: number
+  mock_currency: 'RUB' | 'EUR' | 'USD'
+}
+
+export type FlightSearchResult = {
+  mode: 'mock' | 'duffel_sandbox'
+  is_test_data: true
+  warning: string
+  offers: FlightSearchOffer[]
+}
+
+export type HotelSearchOffer = {
+  provider: 'mock'
+  provider_hotel_id: string
+  provider_offer_id: string
+  name: string
+  address: string | null
+  check_in: string
+  check_out: string
+  guests: number
+  rooms: number
+  nightly_price: string
+  total_price: string
+  currency: 'RUB' | 'EUR' | 'USD'
+  booking_url: null
+  amenities: string[]
+  demo_rating: number
+  is_test_data: true
+}
+
+export type HotelSearchParams = {
+  city: string
+  check_in: string
+  check_out: string
+  guests: number
+  rooms: number
+  max_results: number
+  mock_currency: 'RUB' | 'EUR' | 'USD'
+}
+
+export type HotelSearchResult = {
+  mode: 'mock'
+  is_test_data: true
+  warning: string
+  offers: HotelSearchOffer[]
+}
+
 export type SavedHotel = {
   id: string
   trip_id: string
@@ -725,6 +796,19 @@ async updateTrip(id: string, payload: UpdateTripPayload): Promise<TripRecord> {
   }
   return mapTrip(data as BackendTrip)
 },
+async searchFlights(params: FlightSearchParams): Promise<FlightSearchResult> {
+  const query = new URLSearchParams({
+    origin: params.origin,
+    destination: params.destination,
+    departure_date: params.departure_date,
+    passengers: String(params.passengers),
+    cabin_class: params.cabin_class,
+    max_results: String(params.max_results),
+    mock_currency: params.mock_currency,
+  })
+  return savedOfferRequest<FlightSearchResult>(`${API_URL}/search/flights?${query}`, 'GET')
+},
+
 async listSavedFlights(tripId: string): Promise<SavedFlight[]> {
   return savedOfferRequest<SavedFlight[]>(`${API_URL}/trips/${encodeURIComponent(tripId)}/flights`, 'GET')
 },
@@ -735,6 +819,19 @@ async createSavedFlight(tripId: string, payload: CreateFlightPayload): Promise<S
 
 async deleteSavedFlight(tripId: string, flightId: string): Promise<void> {
   return savedOfferRequest<void>(`${API_URL}/trips/${encodeURIComponent(tripId)}/flights/${encodeURIComponent(flightId)}`, 'DELETE')
+},
+
+async searchHotels(params: HotelSearchParams): Promise<HotelSearchResult> {
+  const query = new URLSearchParams({
+    city: params.city,
+    check_in: params.check_in,
+    check_out: params.check_out,
+    guests: String(params.guests),
+    rooms: String(params.rooms),
+    max_results: String(params.max_results),
+    mock_currency: params.mock_currency,
+  })
+  return savedOfferRequest<HotelSearchResult>(`${API_URL}/search/hotels?${query}`, 'GET')
 },
 
 async listSavedHotels(tripId: string): Promise<SavedHotel[]> {

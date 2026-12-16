@@ -69,3 +69,19 @@ class ExpenseNotFoundError(Exception):
 
 class InvalidExpenseDateError(Exception):
     pass
+
+
+class TripExpensesOutsideRangeError(Exception):
+    pass
+
+
+class SavedFlightsOutsideTripRangeError(Exception):
+    pass
+
+
+class InvalidFlightDateError(Exception):
+    pass
+
+
+class TripCurrencyChangeError(Exception):
+    pass

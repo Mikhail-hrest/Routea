@@ -18,8 +18,11 @@ class ExpenseService:
         self.trips = TripRepository(db)
         self.expenses = ExpenseRepository(db)
 
-    async def _owned_trip(self, user_id: UUID, trip_id: UUID):
-        trip = await self.trips.get_for_user(trip_id, user_id)
+    async def _owned_trip(self, user_id: UUID, trip_id: UUID, *, for_update: bool = False):
+        if for_update:
+            trip = await self.trips.get_for_user(trip_id, user_id, for_update=True)
+        else:
+            trip = await self.trips.get_for_user(trip_id, user_id)
         if trip is None:
             raise TripNotFoundError()
         return trip
@@ -50,7 +53,7 @@ class ExpenseService:
         return [self._view(expense, code, trip.currency) for expense, code in items]
 
     async def create(self, user_id: UUID, trip_id: UUID, data: ExpenseCreate) -> ExpenseResponse:
-        trip = await self._owned_trip(user_id, trip_id)
+        trip = await self._owned_trip(user_id, trip_id, for_update=True)
         self._check_date(data.expense_date, trip)
         category = await self.expenses.category(data.category_code)
         if category is None:
@@ -73,7 +76,7 @@ class ExpenseService:
 
     async def update(self, user_id: UUID, trip_id: UUID,
                      expense_id: UUID, data: ExpenseUpdate) -> ExpenseResponse:
-        trip = await self._owned_trip(user_id, trip_id)
+        trip = await self._owned_trip(user_id, trip_id, for_update=True)
         row = await self.expenses.get_owned(user_id, trip_id, expense_id)
         if row is None:
             raise ExpenseNotFoundError()
@@ -105,7 +108,7 @@ class ExpenseService:
 
     async def save_place(self, user_id: UUID, trip_id: UUID,
                          place_id: UUID, data: PlaceExpenseSave) -> ExpenseResponse:
-        trip = await self._owned_trip(user_id, trip_id)
+        trip = await self._owned_trip(user_id, trip_id, for_update=True)
         place_day = await self.expenses.owned_place_day(user_id, trip_id, place_id)
         if place_day is None:
             raise PlaceNotFoundError()

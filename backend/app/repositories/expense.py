@@ -58,3 +58,18 @@ class ExpenseRepository:
 
     async def delete(self, expense: Expense) -> None:
         await self.db.delete(expense)
+
+    async def any_outside_range(self, trip_id: UUID, start, end) -> bool:
+        result = await self.db.execute(
+            select(Expense.id)
+            .where(Expense.trip_id == trip_id, Expense.expense_date.is_not(None))
+            .where((Expense.expense_date < start) | (Expense.expense_date > end))
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def any_for_trip(self, trip_id: UUID) -> bool:
+        result = await self.db.execute(
+            select(Expense.id).where(Expense.trip_id == trip_id).limit(1)
+        )
+        return result.scalar_one_or_none() is not None

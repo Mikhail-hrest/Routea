@@ -1,5 +1,3 @@
-"""Trip calendar day generation, synchronization and deletion safeguards."""
-
 import unittest
 from datetime import date
 from types import SimpleNamespace
@@ -29,6 +27,8 @@ class TripAutoDayServiceTests(unittest.IsolatedAsyncioTestCase):
         self.db = SimpleNamespace(flush=AsyncMock(), commit=AsyncMock(), refresh=AsyncMock())
         self.service = TripService(self.db)
         self.service.hotels = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
+        self.service.flights = SimpleNamespace(any_outside_range=AsyncMock(return_value=False))
+        self.service.expenses = SimpleNamespace(any_outside_range=AsyncMock(return_value=False), any_for_trip=AsyncMock(return_value=False))
         self.service.repository = SimpleNamespace(
             add=Mock(side_effect=lambda trip: setattr(trip, "id", self.tid)),
             get_for_user=AsyncMock(),
@@ -38,7 +38,7 @@ class TripAutoDayServiceTests(unittest.IsolatedAsyncioTestCase):
             have_places=AsyncMock(return_value=False), delete=AsyncMock(),
         )
         self.trip = SimpleNamespace(
-            id=self.tid, start_date=date(2026, 11, 12), end_date=date(2026, 11, 19)
+            id=self.tid, start_date=date(2026, 11, 12), end_date=date(2026, 11, 19), currency="RUB"
         )
         self.service.repository.get_for_user.return_value = self.trip
 
