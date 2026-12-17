@@ -31,6 +31,10 @@ import {
 import { ApiError, frontendApi, type AdminUser, type TripRecord, type UpdateTripPayload, type User } from './services/frontendApi'
 import type { BookingState } from './TripPlanner'
 import { tripBudgetTotals } from './budgetAdapters'
+import saintPetersburgCover from './assets/st-petersburg-cover.jpg'
+import romeTripCover from './assets/rome-hotels.png'
+import scenicTripCover from './assets/generic-city-cover.jpg'
+import amalfiTripCover from './assets/amalfi-coast.png'
 
 type AuthPageProps = {
   initialMode: 'login' | 'register'
@@ -342,6 +346,29 @@ export function SettingsPage({ user, onUserUpdate }: { user: User; onUserUpdate:
   )
 }
 
+function tripCover(destination: string) {
+  const city = destination.split(/[,(]/, 1)[0].trim()
+  const normalized = city.toLocaleLowerCase('ru-RU')
+  const isPetersburg = ['санкт-петербург', 'питер', 'спб'].some((name) => normalized.includes(name))
+  const isRome = normalized.includes('рим') || normalized.includes('rome')
+  const isAmalfi = ['амальфи', 'позитано', 'amalfi', 'positano'].some((name) => normalized.includes(name))
+  return {
+    city,
+    image: isPetersburg ? saintPetersburgCover : isRome ? romeTripCover : isAmalfi ? amalfiTripCover : scenicTripCover,
+  }
+}
+
+function TripCover({ destination }: { destination: string }) {
+  const cover = tripCover(destination)
+
+  return (
+    <div className="saved-trip-cover has-photo">
+      <img src={cover.image} alt={`Город ${cover.city}`} loading="lazy" />
+      <span className="trip-cover-status">Запланировано</span>
+    </div>
+  )
+}
+
 type TripsPageProps = {
   refreshKey: number
   onCreate: () => void
@@ -363,7 +390,7 @@ export function TripsPage({ refreshKey, onCreate, onOpen }: TripsPageProps) {
   return (
     <section className="account-page trips-page">
       <div className="page-heading"><div><p className="eyebrow coral-text">Ваши приключения</p><h1>Мои поездки</h1><p>Все запланированные и завершённые путешествия.</p></div><button className="create-button" onClick={onCreate}><Plus />Новая поездка</button></div>
-      {loading ? <div className="state-card panel">Загружаем поездки…</div> : error ? <div className="state-card panel error">{error}</div> : trips.length === 0 ? <div className="empty-trips panel"><span><Compass /></span><p className="eyebrow coral-text">Пока здесь тихо</p><h2>Создайте первую поездку</h2><p>Укажите направление, даты и бюджет — Routea поможет собрать остальной план.</p><button className="primary-action" onClick={onCreate}><Plus />Создать поездку</button></div> : <div className="saved-trips-grid">{trips.map((trip, index) => <article key={trip.id} className={`saved-trip-card trip-tone-${index % 3}`}><div className="saved-trip-cover"><span>Запланировано</span><i><Compass /></i></div><div className="saved-trip-body"><p><MapPin />{trip.destination}</p><h3>{trip.name}</h3><div className="saved-trip-facts"><span><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)}</span><span><WalletCards />{trip.budget.toLocaleString('ru-RU')} {trip.currency}</span></div><button onClick={() => onOpen(trip)}>Открыть поездку <ArrowRight /></button></div></article>)}</div>}
+      {loading ? <div className="state-card panel">Загружаем поездки…</div> : error ? <div className="state-card panel error">{error}</div> : trips.length === 0 ? <div className="empty-trips panel"><span><Compass /></span><p className="eyebrow coral-text">Пока здесь тихо</p><h2>Создайте первую поездку</h2><p>Укажите направление, даты и бюджет — Routea поможет собрать остальной план.</p><button className="primary-action" onClick={onCreate}><Plus />Создать поездку</button></div> : <div className="saved-trips-grid">{trips.map((trip) => <article key={trip.id} className="saved-trip-card"><TripCover destination={trip.destination} /><div className="saved-trip-body"><p><MapPin />{trip.destination}</p><h3>{trip.name}</h3><div className="saved-trip-facts"><span><CalendarDays />{formatTripDates(trip.startDate, trip.endDate)}</span><span><WalletCards />{trip.budget.toLocaleString('ru-RU')} {trip.currency}</span></div><button onClick={() => onOpen(trip)}>Открыть поездку <ArrowRight /></button></div></article>)}</div>}
     </section>
   )
 }
