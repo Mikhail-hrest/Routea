@@ -18,6 +18,7 @@ import {
   Mail,
   MapPin,
   Plus,
+  Search,
   Save,
   Plane,
   ShieldCheck,
@@ -181,6 +182,7 @@ export function ProfilePage({ user, onLogout }: { user: User; onLogout: () => vo
 
 export function AdminPage({ currentUserId }: { currentUserId: string }) {
   const [users, setUsers] = useState<AdminUser[]>([])
+  const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [busyUserId, setBusyUserId] = useState('')
@@ -207,20 +209,29 @@ export function AdminPage({ currentUserId }: { currentUserId: string }) {
     }
   }
 
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase()
+  const filteredUsers = normalizedQuery
+    ? users.filter((item) => item.name.toLocaleLowerCase().includes(normalizedQuery) || item.email.toLocaleLowerCase().includes(normalizedQuery))
+    : users
+
   return (
     <section className="account-page admin-page">
       <div className="page-heading"><div><p className="eyebrow coral-text">Управление Routea</p><h1>Пользователи</h1><p>Просмотр учётных записей и управление доступом.</p></div><span className="admin-user-count"><Users size={17} />{users.length}</span></div>
       <section className="panel admin-users-panel">
         {loading ? <div className="state-card">Загружаем пользователей…</div> : error && users.length === 0 ? <div className="state-card error">{error}</div> : users.length === 0 ? <div className="state-card">Пользователей пока нет.</div> : <>
           {error && <p className="admin-error" role="alert">{error}</p>}
+          <div className="admin-users-toolbar">
+            <label className="admin-users-search"><Search size={16} /><input type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Поиск по имени или email" aria-label="Поиск пользователей по имени или email" /></label>
+            <span>Показано {filteredUsers.length} из {users.length}</span>
+          </div>
           <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Пользователь</th><th>Роль</th><th>Дата регистрации</th><th>Статус</th><th>Действие</th></tr></thead>
-            <tbody>{users.map((item) => <tr key={item.id}>
+            <tbody>{filteredUsers.length ? filteredUsers.map((item) => <tr key={item.id}>
               <td><strong>{item.name}</strong><small>{item.email}</small></td>
               <td><span className={`admin-role ${item.role === 'ADMIN' ? 'is-admin' : ''}`}>{item.role === 'ADMIN' ? 'Администратор' : 'Пользователь'}</span></td>
               <td>{new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(item.createdAt))}</td>
               <td><span className={`admin-status ${item.isBlocked ? 'blocked' : ''}`}><i />{item.isBlocked ? 'Заблокирован' : 'Активен'}</span></td>
               <td><button className={`admin-toggle-button ${item.isBlocked ? 'unblock' : 'block'}`} disabled={item.id === currentUserId || busyUserId === item.id} title={item.id === currentUserId ? 'Нельзя заблокировать собственную учётную запись' : undefined} onClick={() => toggleBlocked(item)}>{item.isBlocked ? <><Check size={14} />Разблокировать</> : <><Ban size={14} />Заблокировать</>}</button></td>
-            </tr>)}</tbody>
+            </tr>) : <tr><td colSpan={5} className="admin-no-results">По этому запросу пользователи не найдены.</td></tr>}</tbody>
           </table></div>
         </>}
       </section>
