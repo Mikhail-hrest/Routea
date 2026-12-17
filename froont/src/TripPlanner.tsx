@@ -133,6 +133,7 @@ const nearby: NearbyPlace[] = [
 
 type Coordinates = [number, number]
 type OSMElement = { id: number; lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }
+type NominatimPlace = { place_id: number; osm_type?: string; osm_id?: number; lat: string; lon: string; name?: string; display_name: string; category?: string; type?: string; extratags?: Record<string, string> }
 
 function distanceInMeters(from: Coordinates, to: Coordinates) {
   const radians = (degrees: number) => degrees * Math.PI / 180
@@ -158,6 +159,71 @@ async function geocode(query: string, signal: AbortSignal): Promise<Coordinates 
   if (!response.ok) throw new Error('Не удалось найти город на карте')
   const results = await response.json() as Array<{ lat: string; lon: string }>
   return results[0] ? [Number(results[0].lat), Number(results[0].lon)] : null
+}
+
+async function fetchNearbyElements(query: string, signal: AbortSignal): Promise<{ elements: OSMElement[] }> {
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+  const requestController = new AbortController()
+  const abortRequest = () => requestController.abort()
+  signal.addEventListener('abort', abortRequest, { once: true })
+  // Do not keep the places panel waiting on a stalled public Overpass server.
+  const timeout = window.setTimeout(abortRequest, 5_000)
+  try {
+    const response = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: query, signal: requestController.signal })
+    if (!response.ok) throw new Error(`Overpass returned ${response.status}`)
+    return await response.json() as { elements: OSMElement[] }
+  } finally {
+    window.clearTimeout(timeout)
+    signal.removeEventListener('abort', abortRequest)
+  }
+}
+
+async function fetchNearbyFromNominatim(center: Coordinates, signal: AbortSignal): Promise<NearbyPlace[]> {
+  const [lat, lon] = center
+  const latDelta = 2500 / 111_000
+  const lonDelta = 2500 / (111_000 * Math.cos(lat * Math.PI / 180))
+  const viewbox = [lon - lonDelta, lat + latDelta, lon + lonDelta, lat - latDelta].join(',')
+  const searches = [
+    { params: { amenity: 'cafe' }, category: 'Кафе' as NearbyPlace['category'] },
+    { params: { amenity: 'restaurant' }, category: 'Рестораны' as NearbyPlace['category'] },
+    { params: { q: 'attraction' }, category: 'Достопримечательности' as NearbyPlace['category'] },
+  ]
+  const found = new Map<string, NearbyPlace>()
+  for (const [index, search] of searches.entries()) {
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (index > 0) await new Promise((resolve) => window.setTimeout(resolve, 1100))
+    const params = new URLSearchParams({ format: 'jsonv2', limit: '30', viewbox, bounded: '1', addressdetails: '1', namedetails: '1' })
+    Object.entries(search.params).forEach(([key, value]) => params.set(key, value))
+    const response = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, { signal, headers: { 'Accept-Language': 'ru,en' } })
+    if (!response.ok) throw new Error(`Nominatim returned ${response.status}`)
+    const results = await response.json() as NominatimPlace[]
+    for (const item of results) {
+      const placeLat = Number(item.lat)
+      const placeLon = Number(item.lon)
+      if (!Number.isFinite(placeLat) || !Number.isFinite(placeLon)) continue
+      const meters = distanceInMeters(center, [placeLat, placeLon])
+      if (meters > 2500) continue
+      const title = item.name?.trim() || item.display_name.split(',')[0]?.trim()
+      if (!title) continue
+      const kind = item.category === 'amenity' && item.type === 'cafe' ? 'Кафе'
+        : item.category === 'amenity' && ['restaurant', 'fast_food'].includes(item.type ?? '') ? 'Рестораны'
+          : item.category === 'tourism' || item.category === 'historic' ? 'Достопримечательности'
+            : search.category
+      const id = item.osm_id ? `${item.osm_type ?? 'osm'}-${item.osm_id}` : `nominatim-${item.place_id}`
+      if (found.has(id)) continue
+      found.set(id, {
+        id,
+        title,
+        category: kind,
+        distance: formatDistance(meters),
+        note: item.extratags?.description ?? item.extratags?.cuisine ?? 'Место найдено в OpenStreetMap.',
+        address: item.display_name,
+        lat: placeLat,
+        lon: placeLon,
+      })
+    }
+  }
+  return [...found.values()].sort((a, b) => distanceInMeters(center, [a.lat!, a.lon!]) - distanceInMeters(center, [b.lat!, b.lon!]))
 }
 
 function MapCenterUpdater({ center }: { center: Coordinates }) {
@@ -288,7 +354,7 @@ export function HotelsView({ booking, onBack, onContinue, tripId, savedHotels, o
     <>
       <FlowHeader current={2} booking={booking} />
       <section className="results-section hotel-section">
-        <div className="results-heading"><div><p className="eyebrow">ПОДБЕРИТЕ МЕСТО ДЛЯ ОТДЫХА</p><h3>Демонстрационные отели Рима</h3><span className="hotel-stay-dates">{formatDate(booking.startDate)} — {formatDate(booking.endDate)} · {nights} ночей</span></div></div>
+        <div className="results-heading"><div><p className="eyebrow">ПОДБЕРИТЕ МЕСТО ДЛЯ ОТДЫХА</p><h3>Отели · {booking.destination.split(',')[0]}</h3><span className="hotel-stay-dates">{formatDate(booking.startDate)} — {formatDate(booking.endDate)} · {nights} ночей</span></div></div>
         <div className="hotel-filters">
           <label className="hotel-filter featured-filter">Сортировка<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}><option value="recommended">Рекомендуемые</option><option value="price">Сначала дешевле</option><option value="rating">По рейтингу</option></select></label>
           <label className="hotel-filter">Район<select value={district} onChange={(event) => setDistrict(event.target.value)}><option>Все районы</option><option>Центр</option><option>Навона</option><option>Монти</option></select></label>
@@ -349,8 +415,10 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
   const [workspaceTab, setWorkspaceTab] = useState(initialSection === 'budget' ? 'budget' : 'map')
   const [mapCenter, setMapCenter] = useState<Coordinates>([41.8986, 12.4769])
   const [searchCenter, setSearchCenter] = useState<Coordinates>([41.8986, 12.4769])
+  const [tileProvider, setTileProvider] = useState<'osm' | 'osm-de'>('osm')
   const [hotelCoordinates, setHotelCoordinates] = useState<Coordinates | null>(null)
-  const [nearbyPlaces, setNearbyPlaces] = useState<NearbyPlace[]>(nearby)
+  const [nearbyPlaces, setNearbyPlaces] = useState<NearbyPlace[]>([])
+  const [nearbyAreExamples, setNearbyAreExamples] = useState(false)
   const [placesLoading, setPlacesLoading] = useState(false)
   const [placesError, setPlacesError] = useState('')
   const [draggingPlaceId, setDraggingPlaceId] = useState<string | null>(null)
@@ -376,6 +444,8 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
         }
         if (cancelled) return
         const center = hotelCenter ?? cityCenter
+        setNearbyPlaces([])
+        setNearbyAreExamples(false)
         setMapCenter(center)
         setSearchCenter(center)
         setHotelCoordinates(hotelCenter)
@@ -395,11 +465,9 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
       setPlacesLoading(true)
       setPlacesError('')
       const [lat, lon] = searchCenter
-      const query = `[out:json][timeout:20];(nwr(around:2500,${lat},${lon})[tourism~"attraction|museum|gallery|viewpoint|artwork|zoo|theme_park"];nwr(around:2500,${lat},${lon})[historic];nwr(around:2500,${lat},${lon})[amenity~"cafe|restaurant|fast_food|place_of_worship"];nwr(around:2500,${lat},${lon})[leisure~"park|garden"]);out center tags;`
+      const query = `[out:json][timeout:20];(nwr(around:2500,${lat},${lon})[tourism~"attraction|museum|gallery|viewpoint|artwork|zoo|theme_park"][name];nwr(around:2500,${lat},${lon})[historic][name];nwr(around:2500,${lat},${lon})[amenity~"cafe|restaurant|fast_food|place_of_worship"][name];nwr(around:2500,${lat},${lon})[leisure~"park|garden"][name]);out center tags;`
       try {
-        const response = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: query, signal: controller.signal })
-        if (!response.ok) throw new Error('Сервис карты временно недоступен')
-        const data = await response.json() as { elements: OSMElement[] }
+        const data = await fetchNearbyElements(query, controller.signal)
         const center: Coordinates = hotelCoordinates ?? searchCenter
         const unique = new Map<string, NearbyPlace>()
         for (const element of data.elements) {
@@ -425,11 +493,25 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
         }
         const places = [...unique.values()].sort((a, b) => distanceInMeters(center, [a.lat!, a.lon!]) - distanceInMeters(center, [b.lat!, b.lon!]))
         setNearbyPlaces(places)
+        setNearbyAreExamples(false)
         if (!booking.hotel) setActiveMarker(places[0]?.id ?? 1)
       } catch (error) {
         if (!controller.signal.aborted) {
-          setPlacesError(error instanceof Error ? error.message : 'Не удалось загрузить места с карты.')
-          if (Math.abs(searchCenter[0] - 41.8986) < 0.2 && Math.abs(searchCenter[1] - 12.4769) < 0.2) setNearbyPlaces(nearby)
+          try {
+            const center = hotelCoordinates ?? searchCenter
+            const places = await fetchNearbyFromNominatim(center, controller.signal)
+            setNearbyPlaces(places)
+            setNearbyAreExamples(false)
+            setPlacesError(places.length ? '' : 'Поблизости не найдено мест. Попробуйте выбрать другой отель или переместить карту.')
+            if (!booking.hotel) setActiveMarker(places[0]?.id ?? 1)
+          } catch {
+            if (!controller.signal.aborted) {
+              const isRome = Math.abs(searchCenter[0] - 41.8986) < 0.2 && Math.abs(searchCenter[1] - 12.4769) < 0.2
+              setPlacesError('Не удалось загрузить реальные места из OpenStreetMap. Проверьте подключение и попробуйте снова.')
+              setNearbyPlaces(isRome ? nearby : [])
+              setNearbyAreExamples(isRome)
+            }
+          }
         }
       } finally {
         if (!controller.signal.aborted) setPlacesLoading(false)
@@ -481,8 +563,13 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
         <section className="city-map panel">
           <div className="map-toolbar"><div><p className="eyebrow">Интерактивная карта</p><h3>{booking.destination.split(',')[0]} рядом с отелем</h3></div><span><Navigation size={14} />Места в радиусе 2,5 км · OpenStreetMap</span></div>
           <div className="map-canvas">
-            <MapContainer center={mapCenter} zoom={15} scrollWheelZoom className="leaflet-map">
-              <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+            <MapContainer center={mapCenter} zoom={15} scrollWheelZoom attributionControl={false} className="leaflet-map">
+              <TileLayer
+                key={tileProvider}
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors'
+                url={tileProvider === 'osm' ? 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png' : 'https://tile.openstreetmap.de/{z}/{x}/{y}.png'}
+                eventHandlers={{ tileerror: () => { if (tileProvider === 'osm') setTileProvider('osm-de') } }}
+              />
               <MapCenterUpdater center={mapCenter} />
               <MapViewportReporter onMove={setSearchCenter} />
               {routePoints.length > 1 && <Polyline positions={routePoints} pathOptions={{ color: '#df5539', weight: 4, opacity: 0.9 }} />}
@@ -496,14 +583,15 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
                 </Marker>
               })}
             </MapContainer>
-            <div className="map-info-card">
+            <div className="map-osm-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></div>
+            {(activeMarker === 'hotel' ? Boolean(booking.hotel) : Boolean(selectedPlace)) && <div className="map-info-card">
               {activeMarker === 'hotel' && booking.hotel ? <><span className="map-info-icon hotel"><BedDouble /></span><div><small>Выбранный отель</small><strong>{booking.hotel.name}</strong><p>{booking.hotel.address}</p></div></> : selectedPlace ? <><span className="map-info-icon"><MapPin /></span><div><small>{selectedPlace.category} · {selectedPlace.distance} от отеля</small><strong>{selectedPlace.title}</strong><p>{selectedPlace.note}</p><button disabled={routeBusy || routeLoading || !tripDays.length} onClick={() => addPlace(selectedPlace)}>{booking.places.some((item) => sameCatalogPlace(item, selectedPlace)) ? 'Удалить из маршрута' : 'Добавить в маршрут'} {booking.places.some((item) => sameCatalogPlace(item, selectedPlace)) ? <Check size={13} /> : <Plus size={13} />}</button></div></> : null}
-            </div>
+            </div>}
           </div>
         </section>
 
         <section className="nearby-section">
-          <div className="results-heading"><div><p className="eyebrow">Исследуйте район</p><h3>Рядом с отелем</h3></div><span>{placesLoading ? 'Ищем места на карте…' : `Найдено ${nearbyPlaces.length} мест в радиусе 2,5 км`}</span></div>
+          <div className="results-heading"><div><p className="eyebrow">Исследуйте район</p><h3>Рядом с отелем</h3></div><span>{placesLoading ? 'Ищем места на карте…' : nearbyAreExamples ? 'Демонстрационные примеры для Рима' : `Найдено ${nearbyPlaces.length} мест в радиусе 2,5 км`}</span></div>
           {placesError && <p className="map-load-error">{placesError}. Проверьте подключение к интернету и попробуйте снова. Сохранённые места доступны в разделе «Маршрут по дням».</p>}
           <div className="category-tabs">{(['Все', 'Достопримечательности', 'Кафе', 'Рестораны'] as const).map((item) => <button className={category === item ? 'active' : ''} onClick={() => setCategory(item)} key={item}>{item}</button>)}</div>
           <div className="nearby-grid">{filtered.map((place) => {
@@ -571,7 +659,6 @@ export function TripWorkspace({ booking, setBooking, initialSection, onFindFligh
             </div>
           </article>
         })}</div>
-        <p className="route-draft-notice">Места, суммы и заметки к расходам сохраняются в PostgreSQL. После изменения суммы нажмите «Сохранить сумму».</p>
         <div className="flow-actions"><button className="secondary-action" onClick={() => setWorkspaceTab('map')}><ArrowLeft size={17} />К карте</button><button className="primary-action" onClick={() => setWorkspaceTab('budget')}>Посмотреть бюджет <ArrowRight size={17} /></button></div>
       </section>}
 

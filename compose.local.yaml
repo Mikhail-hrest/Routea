@@ -13,8 +13,10 @@ services:
       - routea_postgres_data:/var/lib/postgresql/data
       - ./database/migrations/001_initial.sql:/docker-entrypoint-initdb.d/001_initial.sql:ro
       - ./database/migrations/002_add_users_name.sql:/docker-entrypoint-initdb.d/002_add_users_name.sql:ro
-      - ./database/migrations/004_add_email_verification.sql:/docker-entrypoint-initdb.d/004_add_email_verification.sql:ro
       - ./database/seeds/001_expense_categories.sql:/docker-entrypoint-initdb.d/003_expense_categories.sql:ro
+      - ./database/migrations/004_add_email_verification.sql:/docker-entrypoint-initdb.d/004_add_email_verification.sql:ro
+      - ./database/migrations/005_trip_flights_hotels.sql:/docker-entrypoint-initdb.d/005_trip_flights_hotels.sql:ro
+      - ./database/migrations/006_expenses_places.sql:/docker-entrypoint-initdb.d/006_expenses_places.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
