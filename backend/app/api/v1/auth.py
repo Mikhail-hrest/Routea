@@ -100,7 +100,7 @@ async def login(data:LoginRequest
         key="refresh_token"
         , value=refresh_token
         , httponly=True
-        , secure=False #todo: исправить в продакшене на True
+        , secure=settings.cookie_secure
         , samesite="lax"
         , max_age=(settings.refresh_token_ttl_days*24*3600)
     )
@@ -130,7 +130,7 @@ async def refresh(request: Request
             status_code=status.HTTP_401_UNAUTHORIZED
             , detail="Недействительный refresh token") from exc
     except EmailNotVerifiedError as exc:
-        response.delete_cookie(key="refresh_token")
+        response.delete_cookie(key="refresh_token", secure=settings.cookie_secure, samesite="lax")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="EMAIL_NOT_VERIFIED",
@@ -144,7 +144,7 @@ async def refresh(request: Request
         key="refresh_token"
         , value=new_refresh_token
         , httponly=True
-        , secure=False
+        , secure=settings.cookie_secure
         , samesite="lax"
         , max_age=(settings.refresh_token_ttl_days*24*3600)
     )
@@ -161,7 +161,7 @@ async def logout(request: Request
                  , db: AsyncSession = Depends(get_db)):
     refresh_token = request.cookies.get("refresh_token")
     if refresh_token is None:
-        response.delete_cookie(key="refresh_token")
+        response.delete_cookie(key="refresh_token", secure=settings.cookie_secure, samesite="lax")
         return
     service = AuthService(db)
     try:
@@ -172,6 +172,6 @@ async def logout(request: Request
     response.delete_cookie(
         key="refresh_token"
         , httponly=True
-        , secure=False
+        , secure=settings.cookie_secure
         , samesite="lax"
     )

@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     password_pepper: SecretStr
 
     jwt_secret: SecretStr
+    cookie_secure: bool = False  # True behind HTTPS; False for local HTTP
     jwt_algorithm: str="HS256"
     access_token_ttl_min: int = 15
     refresh_token_ttl_days: int = 30

@@ -1,0 +1,11 @@
+[Unit]
+Description=Routea Certbot certificate renewal through Docker Compose
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/binuwwh/Routea
+ExecStart=/usr/bin/docker compose --env-file .env.production -f compose.prod.yaml run --rm --no-deps certbot renew --quiet
+ExecStartPost=/usr/bin/docker compose --env-file .env.production -f compose.prod.yaml exec -T web nginx -s reload
