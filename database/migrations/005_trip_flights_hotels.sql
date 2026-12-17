@@ -82,7 +82,7 @@ FOR EACH ROW
 EXECUTE FUNCTION set_updated_at();
 
 CREATE TRIGGER trg_trip_hotels_updated_at 
-BEFORE UPDATE ON trip_flights
+BEFORE UPDATE ON trip_hotels
 FOR EACH ROW
 EXECUTE FUNCTION set_updated_at();
 
